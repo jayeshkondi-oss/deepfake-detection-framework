@@ -53,7 +53,8 @@ def test_source_and_groups(tmp_path):
     g = build_groups(["r1", "f1", "f2", "thb_a_1"], [str(p)])
     assert g[0] == g[1] == g[2] == "r1" and g[3] == "thb_a_1"
     assert build_groups(["a", "b"]) == ["a", "b"]
-    paired = build_groups(["dfdc_004", "dfdc_982", "dfdc_004_982", "dfdc_982_004"])
+    paired = build_groups(["dfdc_004", "dfdc_982", "dfdc_004_982", "dfdc_982_004",
+                           "ff_004", "ff_982", "ff_004_982"])
     assert len(set(paired)) == 1
 
 
@@ -86,6 +87,25 @@ def test_group_split_rejects_impossible():
         group_split([0, 1], ["a", "b"], fractions=(0.5, 0.25, 0.25))
 
 
+def test_extraction_skips_ff_aliases_only_when_matching_dfdc_file_exists(tmp_path):
+    from extract_features import select_files
+
+    for label, names in {
+        "real": ("dfdc_004", "ff_004", "ff_005"),
+        "fake": ("dfdc_004_982", "ff_004_982", "ff_005_999", "user_ai_upload_001"),
+    }.items():
+        folder = tmp_path / label
+        folder.mkdir()
+        for name in names:
+            (folder / f"{name}.pt").touch()
+
+    selected = select_files(tmp_path, None)
+    assert [(label, path.stem) for path, label, _ in selected] == [
+        ("real", "dfdc_004"), ("real", "ff_005"),
+        ("fake", "dfdc_004_982"), ("fake", "ff_005_999"),
+    ]
+
+
 def test_temperature_recovers_overconfidence():
     rng = np.random.default_rng(0)
     n = 4000
@@ -105,3 +125,4 @@ def test_best_threshold_finds_shifted_boundary():
     thr = best_threshold(p, y)
     assert 0.55 <= thr <= 0.75
     assert best_threshold([0.2, 0.8], [0, 1]) == 0.5                   # tie -> 0.5
+

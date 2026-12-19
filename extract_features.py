@@ -44,6 +44,22 @@ from deepfake.models.deepfake_detector import DeepfakeDetector
 LABELS = {"real": 0, "fake": 1}
 
 
+def select_files(cache_dir, max_videos):
+    files = []
+    for label_name, label in LABELS.items():
+        found = sorted((cache_dir / label_name).glob("*.pt"))
+        # ponytail: ff_ copies are identical in this cache; compare content if future datasets reuse these names.
+        # Manual user uploads have no verified label provenance.
+        found = [f for f in found if not (
+            f.name.startswith("user_ai_upload_") or
+            (f.name.startswith("ff_") and f.with_name("dfdc_" + f.name[3:]).exists())
+        )]
+        if max_videos:
+            found = found[:max_videos]
+        files += [(f, label_name, label) for f in found]
+    return files
+
+
 def frames_to_uint8(frames: torch.Tensor) -> np.ndarray:
     """Normalised [T,3,H,W] (mean .5 / std .5) -> uint8 [T,H,W,3]."""
     x = (frames.float() * 0.5 + 0.5).clamp(0, 1)
@@ -91,12 +107,7 @@ def main():
     if args.variants < 1:
         raise SystemExit("--variants must be >= 1")
 
-    files = []
-    for label_name, label in LABELS.items():
-        found = sorted((cache_dir / label_name).glob("*.pt"))
-        if args.max_videos:
-            found = found[: args.max_videos]
-        files += [(f, label_name, label) for f in found]
+    files = select_files(cache_dir, args.max_videos)
     if not files:
         raise SystemExit(f"No .pt files found under {cache_dir}/real and /fake.")
     print(f"Device: {device} | videos: {len(files)} | variants per video: {args.variants}")
@@ -202,3 +213,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

@@ -34,7 +34,8 @@ def build_groups(names: Sequence[str], metadata_paths: Sequence[str] = ()) -> Li
     both train and validation and inflates the scores).
 
     Uses DFDC metadata.json files ({"x.mp4": {"label":..., "original": "y.mp4"}})
-    and the current cache's dfdc_004_982 naming convention. Other videos
+    and the current cache's dfdc_004_982 naming convention, including
+    byte-identical ff_ aliases. Other videos
     without metadata get their own group.
     """
     parent: Dict[str, str] = {}
@@ -62,7 +63,7 @@ def build_groups(names: Sequence[str], metadata_paths: Sequence[str] = ()) -> Li
             if orig:
                 join(stem, Path(orig).stem)
     for name in names:
-        match = re.fullmatch(r"dfdc_(\d+)(?:_(\d+))?", name)
+        match = re.fullmatch(r"(?:dfdc|ff)_(\d+)(?:_(\d+))?", name)
         if match:
             first = f"dfdc_{match[1]}"
             join(name, first)
@@ -211,3 +212,4 @@ def best_threshold(probs: Sequence[float], labels: Sequence[int]) -> float:
         if key > best_key:
             best_key, best_thr = key, float(thr)
     return round(best_thr, 2)
+
