@@ -8,6 +8,8 @@ import sys
 import uuid
 import base64
 import shutil
+import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -32,7 +34,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -46,6 +48,32 @@ REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 predictor: Optional[DeepfakePredictor] = None
 device_name = "cuda" if torch.cuda.is_available() else "cpu"
 checkpoint_path = Path("models/checkpoints/best_model.pt")
+
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "200"))
+KEEP_FILES_SECONDS = int(os.environ.get("KEEP_FILES_SECONDS", "3600"))
+# Leave unset to use the temperature stored inside the checkpoint.
+_ct = os.environ.get("CALIBRATION_TEMPERATURE")
+CALIBRATION_TEMPERATURE = float(_ct) if _ct else None
+# An untrained classifier head gives meaningless answers. Refuse to serve it
+# unless explicitly allowed (e.g. for UI development).
+ALLOW_UNTRAINED = os.environ.get("ALLOW_UNTRAINED", "0") == "1"
+# The extra "preprocessing demo" export re-processes every upload; off by default.
+ENABLE_PREPROCESSING_DEMO = os.environ.get("ENABLE_PREPROCESSING_DEMO", "0") == "1"
+
+# The model, explainers and hooks are shared state: one inference at a time.
+_predict_lock = threading.Lock()
+
+
+def _cleanup_old_files():
+    """Delete uploads/reports older than KEEP_FILES_SECONDS (privacy + disk)."""
+    cutoff = time.time() - KEEP_FILES_SECONDS
+    for base in (UPLOAD_DIR, REPORTS_DIR):
+        for item in base.iterdir():
+            try:
+                if item.stat().st_mtime < cutoff:
+                    shutil.rmtree(item) if item.is_dir() else item.unlink()
+            except OSError:
+                pass
 
 
 @app.on_event("startup")
@@ -72,7 +100,8 @@ def load_model():
         num_frames=16,
         face_margin=0.2,
         pretrained=False if ckpt else True,
-        fake_threshold=0.65,
+        fake_threshold=0.50,
+        calibration_temperature=CALIBRATION_TEMPERATURE,
     )
     print("[+] Model loaded successfully and ready for inference!")
 
@@ -84,6 +113,7 @@ def health_check():
         "model_loaded": predictor is not None,
         "device": device_name,
         "checkpoint_present": checkpoint_path.exists(),
+        "serving_allowed": checkpoint_path.exists() or ALLOW_UNTRAINED,
     }
 
 
@@ -99,14 +129,23 @@ def serve_index():
 
 
 @app.post("/api/predict")
-async def predict_video(
+def predict_video(
     video: UploadFile = File(...),
     threshold: float = Form(0.50)
 ):
     global predictor
     if predictor is None:
         raise HTTPException(status_code=503, detail="Model is still loading...")
+    if not checkpoint_path.exists() and not ALLOW_UNTRAINED:
+        raise HTTPException(
+            status_code=503,
+            detail="No trained model checkpoint is installed, so results would be "
+                   "meaningless. Set MODEL_URL to your trained best_model.pt.",
+        )
+    if not 0.05 <= float(threshold) <= 0.95:
+        raise HTTPException(status_code=400, detail="threshold must be between 0.05 and 0.95")
 
+    _cleanup_old_files()
     req_id = str(uuid.uuid4())[:8]
     ext = Path(video.filename).suffix.lower()
     ext = ext if ext in {".mp4", ".avi", ".mov", ".mkv", ".webm"} else ".mp4"
@@ -116,18 +155,25 @@ async def predict_video(
     vis_dir.mkdir(parents=True, exist_ok=True)
 
     try:
+        written = 0
         with open(saved_video_path, "wb") as buffer:
-            shutil.copyfileobj(video.file, buffer)
+            while chunk := video.file.read(1024 * 1024):
+                written += len(chunk)
+                if written > MAX_UPLOAD_MB * 1024 * 1024:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Video is larger than the {MAX_UPLOAD_MB} MB limit.",
+                    )
+                buffer.write(chunk)
 
-        # Update threshold
-        predictor.fake_threshold = float(threshold)
-
-        # Run inference and explanations
-        report = predictor.predict(
-            video_path=saved_video_path,
-            compute_explanations=True,
-            save_visualizations_dir=vis_dir
-        )
+        # Run inference and explanations (threshold is per request, not global)
+        with _predict_lock:
+            report = predictor.predict(
+                video_path=saved_video_path,
+                compute_explanations=True,
+                save_visualizations_dir=vis_dir,
+                threshold=float(threshold),
+            )
 
         # Generate HTML report
         html_report_path = vis_dir / "report.html"
@@ -135,6 +181,8 @@ async def predict_video(
 
         # Automatically update preprocessing artifacts for live analysis & faculty demonstration
         try:
+            if not ENABLE_PREPROCESSING_DEMO:
+                raise ImportError("preprocessing demo disabled")
             from demo_preprocessing import run_preprocessing_demo
             try:
                 run_preprocessing_demo(str(saved_video_path), str(vis_dir / "preprocessing"), report=report)
@@ -146,7 +194,8 @@ async def predict_video(
             except Exception as pe:
                 print(f"[!] Warning: Global preprocessing demo export failed: {pe}")
         except Exception as pe:
-            print(f"[!] Warning: Preprocessing import failed: {pe}")
+            if ENABLE_PREPROCESSING_DEMO:
+                print(f"[!] Warning: Preprocessing import failed: {pe}")
 
         # Encode visualizations as base64 for direct browser rendering
         vp = report.visualization_paths or {}
@@ -170,6 +219,10 @@ async def predict_video(
             "threshold": float(threshold),
             "threshold_pct": round(float(threshold) * 100, 1),
             "is_fake": report.prediction == "FAKE",
+            "uncertain": bool(report.uncertain),
+            "warnings": report.warnings or [],
+            "suspicious_segments": report.suspicious_segments or [],
+            "raw_model_probability": report.raw_model_probability,
             "verdict_comparison": (
                 f"Fake Score {round(report.fake_probability * 100, 1)}% > Threshold {round(float(threshold) * 100, 1)}%"
                 if report.prediction == "FAKE" else
@@ -209,21 +262,26 @@ async def predict_video(
             "extracted_frames": getattr(report, "extracted_frames", None) or [],
             "fake_frame_indices": [f["frame_index"] for f in (getattr(report, "extracted_frames", None) or []) if f.get("is_fake")],
             "fake_frames_summary": (
-                f"Manipulation localized in {len([f for f in (getattr(report, 'extracted_frames', None) or []) if f.get('is_fake')])} frames "
-                f"(Frames #{', #'.join(str(f['frame_index']) for f in (getattr(report, 'extracted_frames', None) or []) if f.get('is_fake'))} "
-                f"between {min((f['timestamp_seconds'] for f in (getattr(report, 'extracted_frames', None) or []) if f.get('is_fake')), default=0.0):.1f}s and "
-                f"{max((f['timestamp_seconds'] for f in (getattr(report, 'extracted_frames', None) or []) if f.get('is_fake')), default=0.0):.1f}s)."
-                if any(f.get("is_fake") for f in (getattr(report, "extracted_frames", None) or []))
-                else "All 16 sampled frames passed authentic biometric checks with genuine camera grain and natural facial dynamics."
+                "Time ranges scored as fake by the model: " + "; ".join(
+                    f"{g['start_seconds']:.1f}s-{g['end_seconds']:.1f}s "
+                    f"(peak {g['peak_probability'] * 100:.0f}%)"
+                    for g in (report.suspicious_segments or [])
+                ) + "."
+                if report.suspicious_segments
+                else "No sampled frame scored above the threshold."
             ),
             "report_download_url": f"/api/report/{req_id}"
         }
 
         return JSONResponse(content=response_data)
 
+    except HTTPException:
+        saved_video_path.unlink(missing_ok=True)
+        raise
     except Exception as e:
         import traceback
         traceback.print_exc()
+        saved_video_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -249,6 +307,7 @@ def download_html_report(req_id: str):
 
 
 # Faculty Demonstration Route
+Path("outputs/preprocessing_demo").mkdir(parents=True, exist_ok=True)
 app.mount(
     "/preprocessing-demo-files",
     StaticFiles(directory="outputs/preprocessing_demo"),

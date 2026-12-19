@@ -222,204 +222,126 @@ class ForensicAnalyzer:
         saliency_tensor: Optional[torch.Tensor],
         face_crops: List[np.ndarray],
         threshold: float,
+        uncertain: bool = False,
     ) -> ForensicReportData:
         """Runs the complete forensic analysis and synthesizes structured, human-understandable diagnostics."""
         if saliency_tensor is not None:
             sal_res = self.analyze_saliency(saliency_tensor)
         else:
             sal_res = {
-                "boundary_pct": 18.0,
-                "ocular_pct": 28.0,
-                "perioral_pct": 26.0,
-                "midface_pct": 22.0,
-                "primary_region": "Balanced Landmarks",
+                "boundary_pct": 0.0,
+                "ocular_pct": 0.0,
+                "perioral_pct": 0.0,
+                "midface_pct": 0.0,
+                "primary_region": "Not computed",
             }
 
         freq_res = self.analyze_frequency_texture(face_crops)
         temp_res = self.analyze_temporal_dynamics(frame_probabilities, frame_times)
 
-        indicators = []
         is_fake = prediction == "FAKE"
-
-        if sal_res["boundary_pct"] > 32.0:
-            indicators.append(
-                f"Elevated Attention at Facial Perimeter ({sal_res['boundary_pct']:.1f}%): "
-                f"Model focused heavily on face-swap blending borders."
-            )
-        elif not is_fake:
-            indicators.append(
-                f"Natural Facial Perimeter ({sal_res['boundary_pct']:.1f}%): "
-                f"Clean facial contour with zero blending seam anomalies."
-            )
-
-        if sal_res["perioral_pct"] > 35.0:
-            indicators.append(
-                f"High Perioral Attention ({sal_res['perioral_pct']:.1f}%): "
-                f"Model detected lip-sync or facial reenactment motion anomalies."
-            )
-
-        if sal_res["ocular_pct"] > 35.0:
-            indicators.append(
-                f"Ocular Region Anomaly ({sal_res['ocular_pct']:.1f}%): "
-                f"Irregular gaze or eye-blinking pattern identified."
-            )
-
-        if freq_res["has_generative_smoothing"]:
-            indicators.append(
-                f"Synthetic Texture Smoothing (Laplacian: {freq_res['laplacian_variance']:.1f}): "
-                f"Unnatural loss of high-frequency camera sensor noise / skin grain."
-            )
-        else:
-            indicators.append(
-                f"Authentic Sensor Noise (Laplacian: {freq_res['laplacian_variance']:.1f}): "
-                f"Natural optical camera grain and fine skin pore details preserved."
-            )
-
-        if temp_res["stability_score"] < 65.0:
-            indicators.append(
-                f"Temporal Jitter Detected (Stability: {temp_res['stability_score']:.1f}%): "
-                f"Noticeable inter-frame feature variance and flickering."
-            )
-        else:
-            indicators.append(
-                f"Smooth Temporal Continuity (Stability: {temp_res['stability_score']:.1f}%): "
-                f"Consistent physiological transitions across all frames."
-            )
-
-        real_pct = (1.0 - fake_probability) * 100.0
         fake_pct = fake_probability * 100.0
+        thr_pct = threshold * 100.0
+        have_saliency = sal_res["primary_region"] != "Not computed"
+        soft = freq_res["has_generative_smoothing"]
 
-        if not is_fake:
-            if sal_res["boundary_pct"] > 35.0:
-                boundary_comment = (
-                    f"Visual attention showed moderate focus on peripheral framing ({sal_res['boundary_pct']:.1f}%), "
-                    f"but without synthetic blending seam discontinuities."
-                )
-            else:
-                boundary_comment = (
-                    f"Visual attention was evenly balanced across genuine facial landmarks "
-                    f"(Eyes: {sal_res['ocular_pct']:.1f}%, Mouth: {sal_res['perioral_pct']:.1f}%, Boundary: {sal_res['boundary_pct']:.1f}%)."
-                )
-
-            summary_text = (
-                f"The video is classified as AUTHENTIC (Fake probability of {fake_pct:.1f}% remained safely below the {threshold * 100:.1f}% detection threshold). "
-                f"{boundary_comment} "
-                f"Spatial frequency analysis confirmed natural camera sensor noise (texture realism {freq_res['texture_coherence_score']:.1f}%), "
-                f"and temporal tracking demonstrated high motion stability ({temp_res['stability_score']:.1f}%) without generative flickering."
+        # ---- supporting indicators: each states only what was measured ----
+        indicators = []
+        if have_saliency:
+            indicators.append(
+                f"Model attention was highest on the {sal_res['primary_region'].lower()} "
+                f"(face edge {sal_res['boundary_pct']:.0f}%, eyes {sal_res['ocular_pct']:.0f}%, "
+                f"mouth {sal_res['perioral_pct']:.0f}%, nose/cheeks {sal_res['midface_pct']:.0f}%). "
+                f"This shows where the model looked, not proof of manipulation there."
+            )
+        if soft:
+            indicators.append(
+                f"The face region is very soft (detail score {freq_res['laplacian_variance']:.0f}). "
+                f"AI generation can cause this, but so can low resolution, compression, "
+                f"low light or beauty filters, so it does not change the verdict."
             )
         else:
-            summary_text = (
-                f"The video was flagged as MANIPULATED (DEEPFAKE) with {fake_pct:.1f}% fake confidence (exceeding the {threshold * 100:.1f}% threshold). "
-                f"The model detected abnormal manipulation patterns, with primary attention focused on the "
-                f"{sal_res['primary_region'].lower()}. Peak anomaly occurs at ~{temp_res['peak_timestamp_seconds']:.2f}s "
-                f"({temp_res['peak_score_pct']:.1f}% frame fake probability). "
-                f"{'Noticeable generative skin smoothing and high-frequency loss were identified. ' if freq_res['has_generative_smoothing'] else ''}"
-                f"Temporal analysis revealed inter-frame instability (stability: {temp_res['stability_score']:.1f}%), "
-                f"consistent with AI face-swapping or neural facial reenactment."
+            indicators.append(
+                f"The face region shows normal fine detail (detail score "
+                f"{freq_res['laplacian_variance']:.0f})."
             )
+        indicators.append(
+            f"The per-frame fake score varies by {temp_res['variance']:.1f} (spread) across "
+            f"the sampled frames; the highest is {temp_res['peak_score_pct']:.0f}% at "
+            f"~{temp_res['peak_timestamp_seconds']:.1f}s."
+        )
 
+        # ---- executive summary ----
+        verdict_word = "FAKE" if is_fake else "REAL"
+        comparison = "above" if is_fake else "below"
+        summary_text = (
+            f"The model scored this video {fake_pct:.1f}% fake, {comparison} the "
+            f"{thr_pct:.0f}% threshold. "
+        )
+        summary_text += (
+            "The result is inconclusive because the score is near the threshold or "
+            "the footage is hard to analyse. "
+            if uncertain else f"The threshold classification is {verdict_word}. "
+        )
+        summary_text += (
+            f"The most suspicious sampled frame is at ~{temp_res['peak_timestamp_seconds']:.1f}s "
+            f"({temp_res['peak_score_pct']:.0f}% fake). "
+            "This is a probability from a statistical model, not proof, and it can "
+            "be wrong on footage unlike its training data."
+        )
 
-        simple_reasons = []
-        if not is_fake:
+        # ---- plain-English reasons: only facts that were measured ----
+        simple_reasons = [{
+            "title": "Model score vs threshold",
+            "status": "INFO" if uncertain else ("ALERT" if is_fake else "PASS"),
+            "icon": "exclamation-triangle" if is_fake else "shield-check",
+            "detail": (
+                f"The model gave a {fake_pct:.1f}% chance of fake. The threshold is "
+                f"{thr_pct:.0f}%. "
+                + ("The result is inconclusive." if uncertain else f"The video is classified {verdict_word}.")
+            ),
+        }]
+        if uncertain:
             simple_reasons.append({
-                "title": "Below Fake Threshold",
-                "status": "PASS",
-                "icon": "shield-check",
-                "detail": f"Synthetic score of {fake_pct:.1f}% is safely under the {threshold * 100:.1f}% threshold (highest frame reached only {temp_res['peak_score_pct']:.1f}%)."
-            })
-            simple_reasons.append({
-                "title": "Natural Camera Grain & Pores",
-                "status": "PASS",
-                "icon": "sparkles",
-                "detail": f"Microscopic skin pores and optical camera noise are authentic (texture realism: {freq_res['texture_coherence_score']:.1f}%). No AI blur or airbrushing detected."
-            })
-            simple_reasons.append({
-                "title": "Smooth Physiological Motion",
-                "status": "PASS",
-                "icon": "video-camera",
-                "detail": f"Blinking, lip movement, and head turns flow smoothly without abnormal frame jumps or jitter (motion stability: {temp_res['stability_score']:.1f}%)."
-            })
-            simple_reasons.append({
-                "title": "Clean Facial Boundaries",
-                "status": "PASS",
-                "icon": "check-circle",
-                "detail": "Hairline, jaw, and neck blend naturally with the background with zero cut-and-paste seam lines or warping."
-            })
-        simple_reasons = []
-        if not is_fake:
-            simple_reasons.append({
-                "title": "Authentic Camera Recording (Overall)",
-                "status": "PASS",
-                "icon": "shield-check",
-                "detail": f"Video scored only {fake_pct:.1f}% synthetic risk, remaining safely below the {threshold * 100:.1f}% threshold. The person and scene show natural physical characteristics."
-            })
-            simple_reasons.append({
-                "title": "Natural Camera Grain & Skin Pores",
-                "status": "PASS",
-                "icon": "sparkles",
-                "detail": f"Microscopic optical camera grain, sensor noise, and fine skin pores are clearly present (texture realism: {freq_res['texture_coherence_score']:.1f}%). No AI airbrushing or diffusion smoothing was detected."
-            })
-            simple_reasons.append({
-                "title": "Physiological Face Motion & Blinking",
-                "status": "PASS",
-                "icon": "video-camera",
-                "detail": f"Blinking, lip articulation, and head rotations progress naturally across all frames without artificial frame jumps or glitching (motion stability: {temp_res['stability_score']:.1f}%)."
-            })
-            simple_reasons.append({
-                "title": "Seamless Facial Contours (No Splice Lines)",
-                "status": "PASS",
-                "icon": "check-circle",
-                "detail": "Hairline, cheekbones, and jawline blend organically with the background lighting with zero cut-and-paste boundary seams or edge warping."
-            })
-        else:
-            simple_reasons.append({
-                "title": "High AI / Deepfake Confidence (90%+)",
-                "status": "ALERT",
+                "title": "Low confidence",
+                "status": "INFO",
                 "icon": "exclamation-triangle",
-                "detail": f"Strong synthetic generation patterns detected ({fake_pct:.1f}% fake probability), clearly surpassing the {threshold * 100:.1f}% decision threshold."
+                "detail": (
+                    "The score is near the threshold, or no face was reliably found. "
+                    "Do not rely on this result without other evidence."
+                ),
             })
-            if freq_res["has_generative_smoothing"]:
-                simple_reasons.append({
-                    "title": "Artificial Skin Airbrushing & Smoothing",
-                    "status": "ALERT",
-                    "icon": "filter",
-                    "detail": f"Camera sensor noise and fine skin pores are unnaturally missing (texture realism: {freq_res['texture_coherence_score']:.1f}%, Laplacian: {freq_res['laplacian_variance']:.1f}). This smooth, airbrushed look is a confirmed signature of generative AI models (LivePortrait/Diffusion)."
-                })
-            else:
-                simple_reasons.append({
-                    "title": "Spectral Frequency Artifacts",
-                    "status": "ALERT",
-                    "icon": "chart-bar",
-                    "detail": "High-frequency mathematical artifacts and checkerboard patterns detected in the pixel grid, indicating synthetic upsampling."
-                })
-
-            if sal_res["boundary_pct"] > 30.0:
-                simple_reasons.append({
-                    "title": "Face Boundary Splice Seam Tracked",
-                    "status": "ALERT",
-                    "icon": "scissors",
-                    "detail": f"The face tracker localized artificial blending seams along the hairline and jawline perimeter ({sal_res['boundary_pct']:.1f}% attention), revealing where a swapped face was pasted."
-                })
-            elif sal_res["perioral_pct"] > 32.0:
-                simple_reasons.append({
-                    "title": "Mouth & Speech Dubbing Inconsistency",
-                    "status": "ALERT",
-                    "icon": "microphone",
-                    "detail": f"Abnormal motion concentration tracked around the mouth ({sal_res['perioral_pct']:.1f}% attention), matching neural lip-syncing or audio-driven reenactment."
-                })
-            else:
-                simple_reasons.append({
-                    "title": "Facial Motion & Expression Anomaly",
-                    "status": "ALERT",
-                    "icon": "eye",
-                    "detail": f"Tracking identified unnatural landmark coordination focused primarily on the {sal_res['primary_region'].lower()}."
-                })
-
+        if have_saliency:
             simple_reasons.append({
-                "title": f"Peak Manipulation Moment (At ~{temp_res['peak_timestamp_seconds']:.2f}s)",
-                "status": "ALERT",
-                "icon": "clock",
-                "detail": f"The video displays its strongest artificial manipulation at timestamp ~{temp_res['peak_timestamp_seconds']:.2f}s, where frame risk reached {temp_res['peak_score_pct']:.1f}%."
+                "title": f"Where the model looked: {sal_res['primary_region']}",
+                "status": "INFO",
+                "icon": "eye",
+                "detail": (
+                    f"{sal_res['primary_region']} received the most attention "
+                    f"(face edge {sal_res['boundary_pct']:.0f}%, eyes {sal_res['ocular_pct']:.0f}%, "
+                    f"mouth {sal_res['perioral_pct']:.0f}%, nose/cheeks {sal_res['midface_pct']:.0f}%). "
+                    "Attention shows what influenced the model, not what is wrong."
+                ),
+            })
+        simple_reasons.append({
+            "title": "Peak moment",
+            "status": "ALERT" if (is_fake and temp_res["peak_score_pct"] >= thr_pct) else "INFO",
+            "icon": "clock",
+            "detail": (
+                f"The highest per-frame fake score ({temp_res['peak_score_pct']:.0f}%) is at "
+                f"~{temp_res['peak_timestamp_seconds']:.1f}s."
+            ),
+        })
+        if soft:
+            simple_reasons.append({
+                "title": "Soft / low-detail face",
+                "status": "INFO",
+                "icon": "filter",
+                "detail": (
+                    f"Very little fine detail in the face (detail score {freq_res['laplacian_variance']:.0f}). "
+                    "Could be AI smoothing, or just low resolution, compression, low light "
+                    "or a beauty filter. Shown for context only."
+                ),
             })
 
         return ForensicReportData(

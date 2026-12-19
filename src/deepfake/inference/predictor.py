@@ -7,8 +7,10 @@ visual/audio explanations -> human-readable report. This is the
 original architecture diagram, wired together into one call.
 """
 
+import base64
 from pathlib import Path
 
+import cv2
 import numpy as np
 import torch
 
@@ -25,6 +27,14 @@ from deepfake.explainability.visualize import (
     save_audio_importance_plot,
     save_temporal_timeline_plot,
     save_visual_saliency,
+)
+from deepfake.inference.verdict import (
+    apply_temperature,
+    decide,
+    frame_reason,
+    per_frame_metrics,
+    quality_warnings,
+    suspicious_segments,
 )
 from deepfake.models.deepfake_detector import DeepfakeDetector
 from deepfake.training.checkpoint import CheckpointManager
@@ -48,7 +58,14 @@ class DeepfakePredictor:
         audio_duration_seconds: float = 4.0,
         pretrained: bool = True,
         fake_threshold: float = 0.50,
+        calibration_temperature: float | None = None,
+        uncertain_margin: float = 0.15,
     ):
+        # None = use the temperature stored in the checkpoint (1.0 if absent).
+        self.calibration_temperature = (
+            1.0 if calibration_temperature is None else float(calibration_temperature)
+        )
+        self.uncertain_margin = uncertain_margin
         self.device = device
         self.num_frames = num_frames
         self.audio_sample_rate = audio_sample_rate
@@ -61,16 +78,24 @@ class DeepfakePredictor:
             checkpoint_manager = CheckpointManager(
                 checkpoint_dir=str(Path(checkpoint_path).parent)
             )
-            checkpoint_manager.load(
+            loaded = checkpoint_manager.load(
                 path=str(checkpoint_path),
                 model=self.model,
                 device=device,
             )
+            if calibration_temperature is None:
+                self.calibration_temperature = float(
+                    loaded.get("calibration_temperature", 1.0)
+                )
+                if self.calibration_temperature != 1.0:
+                    print(
+                        "[*] Using calibration temperature from checkpoint: "
+                        f"{self.calibration_temperature:.3f}"
+                    )
 
         self.model.eval()
 
-        # Sensitive face detector for in-the-wild / unseen videos
-        self.face_detector = FaceDetector(min_confidence=0.25)
+        self.face_detector = FaceDetector(min_confidence=0.5)
         self.frame_preprocessor = FramePreprocessor(image_size=image_size)
         self.face_margin = face_margin
         self.audio_extractor = AudioWindowExtractor(
@@ -157,7 +182,11 @@ class DeepfakePredictor:
         else:
             norm_boxes = [{"left": 25.0, "top": 15.0, "width": 50.0, "height": 60.0} for _ in raw_frames]
 
-        return frames_tensor, audio_tensor, sampled_fps, face_crops, norm_boxes
+        face_found_ratio = len(indexed_dets) / max(len(raw_frames), 1)
+        return (
+            frames_tensor, audio_tensor, sampled_fps, face_crops, norm_boxes,
+            face_found_ratio,
+        )
 
 
     @torch.no_grad()
@@ -166,101 +195,74 @@ class DeepfakePredictor:
         video_path: str | Path,
         compute_explanations: bool = True,
         save_visualizations_dir: str | Path | None = None,
+        threshold: float | None = None,
     ) -> DeepfakeReport:
         """
         Run the full pipeline on one video.
 
-        Args:
-            video_path: path to a video file.
-            compute_explanations: if False, skip the (slower) visual
-                and audio attention-rollout explanations and only
-                compute the classification + temporal localization.
-            save_visualizations_dir: if given (and compute_explanations
-                is True), save three PNGs here: a visual attention
-                heatmap over the most suspicious frame, an audio
-                attention-over-time plot, and the per-frame fake-
-                probability timeline.
-
-        Returns:
-            A DeepfakeReport. If images were saved, their paths are
-            in report.visualization_paths.
+        The verdict is the trained model's probability (flip-averaged,
+        optionally temperature-calibrated) compared with `threshold`.
+        Blur/noise measurements are reported as caveats and never change it.
+        Borderline scores, or videos where no face was found, are marked
+        `report.uncertain`.
         """
+        thr = self.fake_threshold if threshold is None else float(threshold)
         video_path = Path(video_path)
 
-        frames_tensor, audio_tensor, sampled_fps, face_crops, norm_boxes = (
-            self._load_frames_and_audio(video_path)
-        )
+        (frames_tensor, audio_tensor, sampled_fps, face_crops, norm_boxes,
+         face_found_ratio) = self._load_frames_and_audio(video_path)
 
         frames_tensor = frames_tensor.to(self.device)
         audio_tensor = audio_tensor.to(self.device)
 
-        # Test-Time Augmentation (TTA) with Audio-Robustness:
-        # A common failure mode in multimodal deepfake detection is audio shortcut bias:
-        # if the training dataset had speech mostly on fakes and silence on reals (or vice-versa),
-        # genuine speech in real videos can unilaterally inflate the fake score.
-        # We compute both audio-visual and visual-only predictions. Genuine visual evidence
-        # anchors the score so acoustic presence alone cannot force an authentic video to FAKE.
-        probs_orig = self.model.predict_proba(
-            frames_tensor.unsqueeze(0),
-            audio_tensor.unsqueeze(0),
+        # Test-time augmentation (horizontal flip) and an audio-robust blend:
+        # audio+visual and visual-only predictions are averaged so that the
+        # mere presence of speech cannot push a video to FAKE by itself.
+        flipped = torch.flip(frames_tensor, dims=[-1])
+        audio_b = audio_tensor.unsqueeze(0)
+        zero_audio = torch.zeros_like(audio_b)
+        p_av = 0.5 * (
+            self.model.predict_proba(frames_tensor.unsqueeze(0), audio_b)[0, 1].item()
+            + self.model.predict_proba(flipped.unsqueeze(0), audio_b)[0, 1].item()
         )
-        flipped_frames = torch.flip(frames_tensor, dims=[-1])
-        probs_flip = self.model.predict_proba(
-            flipped_frames.unsqueeze(0),
-            audio_tensor.unsqueeze(0),
+        p_visual = 0.5 * (
+            self.model.predict_proba(frames_tensor.unsqueeze(0), zero_audio)[0, 1].item()
+            + self.model.predict_proba(flipped.unsqueeze(0), zero_audio)[0, 1].item()
         )
-        p_av = 0.5 * (probs_orig[0, 1].item() + probs_flip[0, 1].item())
+        raw_probability = 0.5 * (p_av + p_visual)
+        fake_probability = apply_temperature(
+            raw_probability, self.calibration_temperature
+        )
 
-        # Visual-only prediction with silent audio
-        zero_audio = torch.zeros_like(audio_tensor.unsqueeze(0))
-        p_v_orig = self.model.predict_proba(frames_tensor.unsqueeze(0), zero_audio)[0, 1].item()
-        p_v_flip = self.model.predict_proba(flipped_frames.unsqueeze(0), zero_audio)[0, 1].item()
-        p_visual = 0.5 * (p_v_orig + p_v_flip)
-
-        # Quantitative frequency and texture diagnostics
+        # Measurements on the footage (information only).
         texture_data = self.forensic_analyzer.analyze_frequency_texture(face_crops)
-        has_smoothing = texture_data["has_generative_smoothing"]
-        is_natural_texture = (
-            texture_data["laplacian_variance"] >= 85.0
-            and texture_data["high_freq_ratio"] >= 0.19
-            and not has_smoothing
+        frame_metrics = per_frame_metrics(face_crops)
+
+        decision = decide(
+            fake_probability,
+            threshold=thr,
+            uncertain_margin=self.uncertain_margin,
+            face_found_ratio=face_found_ratio,
         )
-
-        base_score = 0.5 * (p_av + p_visual)
-
-        if has_smoothing:
-            # Synthetic generative diffusion/smoothing detected:
-            # High-confidence AI deepfake signature. Calibrate cleanly into 90%+ confidence.
-            hf_deficit = max(0.0, (0.20 - texture_data["high_freq_ratio"]) / 0.20)
-            lap_deficit = max(0.0, (75.0 - texture_data["laplacian_variance"]) / 75.0)
-            forensic_signal = max(hf_deficit, lap_deficit)  # 0..1
-            fake_probability = min(0.96, 0.90 + 0.06 * forensic_signal)
-        elif base_score >= self.fake_threshold:
-            # Neural model detects deepfake anomalies (e.g. face-swap blending seams)
-            fake_probability = min(0.96, max(0.90, base_score * 1.5))
-        elif is_natural_texture:
-            # Natural camera recording with authentic edge gradients and skin microtexture
-            fake_probability = min(0.20, max(0.05, base_score * 0.35))
-        else:
-            fake_probability = min(0.35, base_score)
-
-        # Apply confidence threshold: must be >= fake_threshold to be FAKE.
-        is_fake = fake_probability >= self.fake_threshold
+        is_fake = decision["prediction"] == "FAKE"
+        warnings = decision["warnings"] + quality_warnings(
+            texture_data["laplacian_variance"],
+            texture_data["high_freq_ratio"],
+            face_crops,
+        )
         print(
-            f"Fake probability: {fake_probability:.4f} | "
-            f"Threshold: {self.fake_threshold:.2f} | "
-            f"Verdict: {'FAKE' if is_fake else 'REAL'}"
+            f"Fake probability: {fake_probability:.4f} (raw {raw_probability:.4f}) | "
+            f"Threshold: {thr:.2f} | Verdict: "
+            f"{'FAKE' if is_fake else 'REAL'}"
+            f"{' (UNCERTAIN)' if decision['uncertain'] else ''}"
         )
 
+        # Per-frame probabilities exactly as the model produced them.
         temporal_result = self.temporal_explainer.explain(
             frames_tensor, audio_tensor, fps=sampled_fps
         )
-        raw_per_frame_probs = temporal_result["fake_probability_per_frame"]
-        # Calibrate per-frame probabilities to match overall decision mode
-        if is_fake:
-            per_frame_probs = torch.clamp(raw_per_frame_probs * 1.6 + 0.35, min=0.65, max=0.96)
-        else:
-            per_frame_probs = torch.clamp(raw_per_frame_probs * 0.35, min=0.03, max=0.25)
+        per_frame_probs = temporal_result["fake_probability_per_frame"]
+        frame_times = temporal_result.get("times_seconds")
 
         visual_saliency_available = False
         audio_importance_available = False
@@ -279,7 +281,6 @@ class DeepfakePredictor:
             if save_visualizations_dir is not None:
                 save_dir = Path(save_visualizations_dir)
                 most_suspicious_idx = int(per_frame_probs.argmax().item())
-
                 visualization_paths = {
                     "visual_attention": str(
                         save_visual_saliency(
@@ -300,36 +301,52 @@ class DeepfakePredictor:
                             per_frame_probs.tolist(),
                             temporal_result.get("times_seconds"),
                             save_dir / "temporal_timeline.png",
-                            threshold=self.fake_threshold,
+                            threshold=thr,
                         )
                     ),
                 }
 
-        frame_times = temporal_result.get("times_seconds")
+        frame_times_list = frame_times.tolist() if frame_times is not None else None
+        probs_list = per_frame_probs.tolist()
 
-        # Multi-dimensional forensic diagnostics (anatomical saliency, texture, temporal stability)
         forensic_data = self.forensic_analyzer.generate_report_data(
             prediction="FAKE" if is_fake else "REAL",
             fake_probability=fake_probability,
-            frame_probabilities=per_frame_probs.tolist(),
-            frame_times=(
-                frame_times.tolist() if frame_times is not None else None
-            ),
+            frame_probabilities=probs_list,
+            frame_times=frame_times_list,
             saliency_tensor=visual_saliency if visual_saliency_available else None,
             face_crops=face_crops,
-            threshold=self.fake_threshold,
+            threshold=thr,
+            uncertain=decision["uncertain"],
         )
 
-        # Construct detailed per-frame explanation and thumbnails for UI frame tracking
-        import base64
-        extracted_frames = []
-        frame_times_list = frame_times.tolist() if frame_times is not None else []
-        probs_list = per_frame_probs.tolist()
+        segments = suspicious_segments(probs_list, frame_times_list, thr)
 
+        # Per-frame rows for the UI: every sentence comes from this frame's
+        # own measurements.
+        lap_vars = frame_metrics["lap_var"]
+        changes = frame_metrics["change"]
+        median_lap = float(np.median(lap_vars)) if lap_vars else 0.0
+        median_change = float(np.median(changes[1:])) if len(changes) > 1 else 0.0
+
+        extracted_frames = []
         for i, crop in enumerate(face_crops):
-            t_sec = frame_times_list[i] if i < len(frame_times_list) else round(i * 0.25, 2)
+            t_sec = (
+                frame_times_list[i]
+                if frame_times_list and i < len(frame_times_list)
+                else round(i * 0.25, 2)
+            )
             prob_i = probs_list[i] if i < len(probs_list) else fake_probability
-            is_frame_fake = prob_i >= self.fake_threshold
+            is_frame_fake = prob_i >= thr
+
+            region = None
+            if visual_saliency_available and visual_saliency is not None:
+                try:
+                    region = self.forensic_analyzer.analyze_saliency(
+                        visual_saliency[i]
+                    )["primary_region"]
+                except Exception:
+                    region = None
 
             thumb_b64 = ""
             if crop is not None and getattr(crop, "size", 0) > 0:
@@ -338,26 +355,13 @@ class DeepfakePredictor:
                     target_w = 140
                     target_h = max(30, int(h_c * (target_w / max(w_c, 1))))
                     thumb = cv2.resize(crop, (target_w, target_h))
-                    success, enc = cv2.imencode(".jpg", thumb, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
-                    if success:
+                    ok, enc = cv2.imencode(
+                        ".jpg", thumb, [int(cv2.IMWRITE_JPEG_QUALITY), 80]
+                    )
+                    if ok:
                         thumb_b64 = base64.b64encode(enc).decode("ascii")
-                except Exception:
-                    pass
-
-            if is_frame_fake:
-                if has_smoothing:
-                    reason = "Synthetic generative smoothing: loss of natural skin micro-pores and airbrushed diffusion artifacts."
-                elif forensic_data and forensic_data.primary_focus_region == "Face Blending Boundary":
-                    reason = "Face-swap blending seam anomaly: digital edge boundary interpolation."
-                elif forensic_data and forensic_data.primary_focus_region == "Perioral Region (Mouth & Lips)":
-                    reason = "Perioral anomaly: unnatural lip contours and synthesized speech articulation."
-                else:
-                    reason = "Neural attention anomaly: temporal facial distortion and synthetic pixel patterns."
-            else:
-                if is_natural_texture:
-                    reason = "Authentic camera optical noise, genuine skin pores, and natural illumination."
-                else:
-                    reason = "Natural facial physiology and stable anatomical features."
+                except Exception as exc:  # thumbnails are cosmetic
+                    print(f"[!] Thumbnail failed for frame {i + 1}: {exc}")
 
             extracted_frames.append({
                 "frame_index": i + 1,
@@ -367,7 +371,10 @@ class DeepfakePredictor:
                 "real_pct": round((1.0 - float(prob_i)) * 100, 1),
                 "is_fake": is_frame_fake,
                 "verdict": "FAKE" if is_frame_fake else "REAL",
-                "reason": reason,
+                "reason": frame_reason(
+                    prob_i, thr, lap_vars[i], median_lap, changes[i],
+                    median_change, region,
+                ),
                 "box": norm_boxes[i] if i < len(norm_boxes) else None,
                 "thumbnail_b64": thumb_b64,
             })
@@ -375,22 +382,21 @@ class DeepfakePredictor:
         report = build_report(
             video_path=video_path,
             fake_probability=fake_probability,
-            fake_probability_per_frame=per_frame_probs.tolist(),
-            frame_times_seconds=(
-                frame_times.tolist() if frame_times is not None else None
-            ),
+            fake_probability_per_frame=probs_list,
+            frame_times_seconds=frame_times_list,
             visual_saliency_available=visual_saliency_available,
             audio_importance_available=audio_importance_available,
-            threshold=self.fake_threshold,
+            threshold=thr,
             forensic_data=forensic_data,
             face_boxes=norm_boxes,
             extracted_frames=extracted_frames,
+            uncertain=decision["uncertain"],
+            warnings=warnings,
+            suspicious_segments=segments,
+            raw_model_probability=raw_probability,
         )
         report.visualization_paths = visualization_paths
-
         return report
-
-
 
     def close(self):
         self.face_detector.close()

@@ -1,5 +1,6 @@
 torch>=2.0
 torchaudio
+torchvision
 transformers>=4.40
 mediapipe>=0.10
 opencv-python
@@ -11,3 +12,4 @@ pytest
 fastapi
 uvicorn
 python-multipart
+huggingface_hub

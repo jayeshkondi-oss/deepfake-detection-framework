@@ -54,7 +54,7 @@ def test_predict_saves_visualization_images(predictor, sample_video, tmp_path):
         assert path.exists()
         assert path.stat().st_size > 0
 
-    assert "Saved visualizations:" in report.summary()
+    assert "SAVED EXPLAINABILITY VISUALIZATIONS" in report.summary()
 
 
 def test_no_visualizations_saved_by_default(predictor, sample_video):

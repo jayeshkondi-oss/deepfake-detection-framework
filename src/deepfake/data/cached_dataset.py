@@ -72,13 +72,14 @@ class CachedDeepfakeDataset(Dataset):
 
         augmented = []
         for frame in frames_tensor:
+            frame = (frame + 1) / 2
             if do_flip:
                 frame = TF.hflip(frame)
             frame = TF.adjust_brightness(frame, brightness_factor)
             frame = TF.adjust_contrast(frame, contrast_factor)
             if do_rotate:
                 frame = TF.rotate(frame, angle)
-            augmented.append(frame)
+            augmented.append(frame * 2 - 1)
         return torch.stack(augmented)
 
     def __getitem__(self, index: int) -> dict:

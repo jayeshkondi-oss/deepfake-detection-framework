@@ -1,3 +1,4 @@
+from deepfake.explainability.forensic_analyzer import ForensicAnalyzer
 from deepfake.explainability.report import build_report
 
 
@@ -56,3 +57,44 @@ def test_empty_per_frame_list_has_no_suspicious_frame():
     )
 
     assert report.most_suspicious_frame_index is None
+
+
+def test_uncertain_html_report_shows_caution_instead_of_verdict(tmp_path):
+    forensic_data = ForensicAnalyzer().generate_report_data(
+        prediction="FAKE",
+        fake_probability=0.5506,
+        frame_probabilities=[0.53, 0.57],
+        frame_times=[0.0, 1.0],
+        saliency_tensor=None,
+        face_crops=[],
+        threshold=0.5,
+        uncertain=True,
+    )
+    assert "The result is inconclusive" in forensic_data.human_understandable_summary
+    assert "so the result is FAKE" not in forensic_data.human_understandable_summary
+    assert forensic_data.simple_reasons[0]["status"] == "INFO"
+    report = build_report(
+        video_path="test.mp4",
+        fake_probability=0.5506,
+        fake_probability_per_frame=[0.53, 0.57],
+        forensic_data=forensic_data,
+        uncertain=True,
+        warnings=["A face was found in only 1 of 16 sampled frames."],
+    )
+
+    html = (tmp_path / "report.html")
+    report.generate_html_report(html)
+    content = html.read_text(encoding="utf-8")
+
+    assert "RESULT: INCONCLUSIVE" in content
+    assert "A face was found in only 1 of 16 sampled frames." in content
+    assert "anatomical attention zones may be unreliable" in content
+    assert "Model-estimated REAL score" in content
+    assert "Model-estimated FAKE score" in content
+    assert "VERDICT: FAKE" not in content
+    assert "Authentic (Real) Confidence" not in content
+    assert "so the result is FAKE" not in content
+    assert "Face Blending Boundary" not in content
+    summary = report.summary()
+    assert "Final Result  : [INCONCLUSIVE]" in summary
+    assert "WHY THIS VIDEO IS FAKE" not in summary

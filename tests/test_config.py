@@ -31,5 +31,5 @@ def test_training_config():
 
     assert config.training["batch_size"] == 4
     assert config.training["epochs"] == 30
-    assert config.training["learning_rate"] == 0.0001
+    assert config.training["learning_rate"] == 5e-05
     assert config.training["mixed_precision"] is True

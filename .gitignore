@@ -39,3 +39,6 @@ outputs/*
 
 # Logs
 *.log.venv/
+*.log
+cloudflared.exe
+server_run.log

@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from deepfake.data.dataset import DeepfakeDataset
+from deepfake.data.cached_dataset import CachedDeepfakeDataset
 
 
 def create_test_video(
@@ -171,3 +172,10 @@ def test_invalid_dataset_directory(tmp_path):
         DeepfakeDataset(
             missing_directory
         )
+
+
+@pytest.mark.parametrize("dataset_class", [DeepfakeDataset, CachedDeepfakeDataset])
+def test_augmentation_preserves_dark_pixels(dataset_class):
+    dark_frames = torch.full((2, 3, 16, 16), -1.0)
+    augmented = dataset_class._augment_frames(None, dark_frames)
+    assert augmented.max() < 0

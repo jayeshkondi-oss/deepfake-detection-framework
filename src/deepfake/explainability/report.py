@@ -29,6 +29,10 @@ class DeepfakeReport:
     forensic_data: Optional[ForensicReportData] = None
     face_boxes: list | None = None
     extracted_frames: Optional[list] = None
+    uncertain: bool = False
+    warnings: Optional[list] = None
+    suspicious_segments: Optional[list] = None
+    raw_model_probability: Optional[float] = None
 
     def summary(self) -> str:
         """A detailed, human-readable forensic XAI explanation report."""
@@ -40,12 +44,34 @@ class DeepfakeReport:
             "              MULTI-MODAL DEEPFAKE FORENSIC REPORT (XAI)",
             "=" * 70,
             f"Analyzed Video: {self.video_path}",
-            f"Final Verdict : [{self.prediction}]",
-            f"Confidence    : {real_prob:.1f}% REAL | {fake_prob:.1f}% FAKE  (Threshold: {self.threshold * 100:.1f}%)",
+            f"Final Result  : [{'INCONCLUSIVE' if self.uncertain else self.prediction}]",
+            f"Model scores  : {real_prob:.1f}% REAL | {fake_prob:.1f}% FAKE  (Threshold: {self.threshold * 100:.1f}%)",
             "-" * 70,
         ]
 
-        if self.forensic_data:
+        if (
+            self.most_suspicious_frame_index is not None
+            and self.frame_times_seconds
+            and self.most_suspicious_frame_index < len(self.frame_times_seconds)
+        ):
+            i = self.most_suspicious_frame_index
+            lines.append(
+                f"Most suspicious moment: ~{self.frame_times_seconds[i]:.1f}s "
+                f"(frame {i + 1}, {self.fake_probability_per_frame[i] * 100:.0f}% fake)"
+            )
+        for w in (self.warnings or []):
+            lines.append(f"CAUTION: {w}")
+        if self.suspicious_segments:
+            lines.append("TIME RANGES SCORED AS FAKE BY THE MODEL:")
+            for seg in self.suspicious_segments:
+                lines.append(
+                    f"   {seg['start_seconds']:.1f}s - {seg['end_seconds']:.1f}s "
+                    f"(peak {seg['peak_probability'] * 100:.0f}% fake)"
+                )
+        if self.warnings or self.suspicious_segments or self.frame_times_seconds:
+            lines.append("-" * 70)
+
+        if self.forensic_data and not self.uncertain:
             lines.extend([
                 f"WHY THIS VIDEO IS {self.prediction} (Plain-English Explanation):",
                 "-" * 70,
@@ -88,22 +114,11 @@ class DeepfakeReport:
 
 
         if self.audio_importance_available:
-            if self.prediction == "REAL":
-                lines.append(
-                    "   * Wav2Vec2 & Cross-Attention: Natural acoustic-visual alignment."
-                )
-                lines.append(
-                    "   * Explanation: Speech acoustic dynamics match facial articulation;"
-                    " no synthetic vocoder traces or audio-visual desynchronization detected."
-                )
-            else:
-                lines.append(
-                    "   * Wav2Vec2 & Cross-Attention: Cross-modal discordance detected."
-                )
-                lines.append(
-                    "   * Explanation: Acoustic features exhibit unnatural spectral distribution or lack"
-                    " synchronization with facial motion, typical of AI audio cloning/dubbing."
-                )
+            lines.append(
+                "   * Audio and video were analysed together. The audio-attention plot "
+                "shows which moments of the soundtrack the model weighted; it is not "
+                "proof of dubbing or voice cloning."
+            )
         else:
             lines.append("   * Audio importance explanation skipped.")
 
@@ -120,6 +135,7 @@ class DeepfakeReport:
     def generate_html_report(self, output_path: str = "outputs/report.html") -> str:
         """Generate a visual, interactive HTML dashboard explaining the verdict."""
         import base64
+        from html import escape
         from pathlib import Path
 
         out_p = Path(output_path)
@@ -135,12 +151,26 @@ class DeepfakeReport:
         aud_b64 = img_to_base64(self.visualization_paths.get("audio_attention") if self.visualization_paths else None)
         tem_b64 = img_to_base64(self.visualization_paths.get("temporal_timeline") if self.visualization_paths else None)
 
-        verdict_color = "#28a745" if self.prediction == "REAL" else "#dc3545"
+        verdict_color = "#d97706" if self.uncertain else ("#28a745" if self.prediction == "REAL" else "#dc3545")
+        verdict_label = "RESULT: INCONCLUSIVE" if self.uncertain else f"VERDICT: {self.prediction}"
         real_pct = (1.0 - self.fake_probability) * 100
         fake_pct = self.fake_probability * 100
+        real_label = "Model-estimated REAL score" if self.uncertain else "Authentic (Real) Confidence"
+        fake_label = "Model-estimated FAKE score" if self.uncertain else "Synthetic (Fake) Probability"
+        caution_html = ""
+        if self.uncertain:
+            warnings = list(self.warnings or ["This result is inconclusive; do not rely on it alone."])
+            if any("A face was found in only" in str(w) for w in warnings):
+                warnings.append("Face crops may be estimated from sparse detections; anatomical attention zones may be unreliable.")
+            caution_html = (
+                '<div class="card" style="border-left: 5px solid #d97706;">'
+                '<div class="card-title" style="color:#fbbf24;">Inconclusive result</div>'
+                f'<p>The model estimate leaned {escape(self.prediction)}, but it cannot verify this video.</p>'
+                '<ul>' + ''.join(f'<li>{escape(str(w))}</li>' for w in warnings) + '</ul></div>'
+            )
 
         forensic_html = ""
-        if self.forensic_data:
+        if self.forensic_data and not self.uncertain:
             fd = self.forensic_data
             indicators_list = "".join([f"<li style='margin-bottom:6px;'>{ind}</li>" for ind in fd.forensic_indicators])
             
@@ -259,17 +289,19 @@ class DeepfakeReport:
         <div class="header">
             <div class="title">Multimodal Deepfake Detection & Explainability (XAI) Report</div>
             <div class="subtitle">Video: {self.video_path}</div>
-            <div class="badge">VERDICT: {self.prediction}</div>
+            <div class="badge">{verdict_label}</div>
         </div>
+
+        {caution_html}
 
         <div class="metric-grid">
             <div class="metric-card">
                 <div class="metric-val">{real_pct:.1f}%</div>
-                <div class="metric-lbl">Authentic (Real) Confidence</div>
+                <div class="metric-lbl">{real_label}</div>
             </div>
             <div class="metric-card">
                 <div class="metric-val">{fake_pct:.1f}%</div>
-                <div class="metric-lbl">Synthetic (Fake) Probability</div>
+                <div class="metric-lbl">{fake_label}</div>
             </div>
             <div class="metric-card">
                 <div class="metric-val">{self.threshold * 100:.1f}%</div>
@@ -281,31 +313,31 @@ class DeepfakeReport:
 
         <div class="card">
             <div class="card-title">1. Spatial Attention Heatmap (Vision Transformer XAI)</div>
-            <p style="font-size:14px; color:#cbd5e1;">Attention Rollout maps spatial focus across 14&times;14 facial patches. Brighter areas indicate regions where the model evaluated visual consistency.</p>
+            <p style="font-size:14px; color:#cbd5e1;">Attention rollout maps spatial focus across 14&times;14 image patches. Brighter areas show where the model looked on its input crop.</p>
             {f'<img class="chart-img" src="data:image/png;base64,{vis_b64}" alt="Visual Saliency">' if vis_b64 else '<p style="color:#64748b;">Visual attention plot not available.</p>'}
             <div class="explanation">
                 <strong>Diagnostic Explanation:</strong>
-                {"Visual attention is uniformly distributed across natural facial landmarks (eyes, nose, mouth) with no localized boundary seams or blending distortions detected." if self.prediction == "REAL" else "High attention concentration observed along the facial periphery or mouth boundaries, indicating digital blending or face-swap seam anomalies."}
+                "The heatmap shows where the model looked on the most suspicious frame. It shows attention, not proof of where a manipulation is."
             </div>
         </div>
 
         <div class="card">
-            <div class="card-title">2. Temporal Manipulation Timeline (Transformer Frame Localization)</div>
-            <p style="font-size:14px; color:#cbd5e1;">Tracks the manipulation probability curve across all sampled frames over the duration of the clip.</p>
+            <div class="card-title">2. Sampled Frame Scores</div>
+            <p style="font-size:14px; color:#cbd5e1;">Shows model scores at sampled times. Frame scores are localization estimates, not verified frame verdicts.</p>
             {f'<img class="chart-img" src="data:image/png;base64,{tem_b64}" alt="Temporal Timeline">' if tem_b64 else '<p style="color:#64748b;">Temporal timeline not available.</p>'}
             <div class="explanation">
                 <strong>Diagnostic Explanation:</strong>
-                {"All frames remain consistently inside the safe authentic zone. No localized frame-switching or temporal flicker was detected." if self.prediction == "REAL" else "Temporal spikes in fake confidence detected during specific seconds of the clip, identifying localized manipulation intervals."}
+                "Per-frame model scores over the sampled frames. Scores above the cutoff do not prove manipulation."
             </div>
         </div>
 
         <div class="card">
-            <div class="card-title">3. Acoustic Importance & Cross-Modal Synchronization</div>
-            <p style="font-size:14px; color:#cbd5e1;">Analyzes Wav2Vec2 audio attention weights combined with visual motion via cross-attention fusion.</p>
+            <div class="card-title">3. Audio Importance</div>
+            <p style="font-size:14px; color:#cbd5e1;">Shows Wav2Vec2 audio attention. It does not measure lip and voice synchronization.</p>
             {f'<img class="chart-img" src="data:image/png;base64,{aud_b64}" alt="Audio Attention">' if aud_b64 else '<p style="color:#64748b;">Audio attention plot not available.</p>'}
             <div class="explanation">
                 <strong>Diagnostic Explanation:</strong>
-                {"Acoustic frequency dynamics maintain natural continuity with facial motion; no synthetic vocoder artifacts detected." if self.prediction == "REAL" else "Acoustic features demonstrate unnatural spectral patterns or desynchronization with visual facial motion."}
+                "Which moments of the audio the model weighted most. This is attention, not a detection of dubbing or voice cloning."
             </div>
         </div>
     </div>
@@ -329,6 +361,10 @@ def build_report(
     forensic_data: Optional[ForensicReportData] = None,
     face_boxes: list | None = None,
     extracted_frames: list | None = None,
+    uncertain: bool = False,
+    warnings: list | None = None,
+    suspicious_segments: list | None = None,
+    raw_model_probability: float | None = None,
 ) -> DeepfakeReport:
     """
     Args:
@@ -372,6 +408,10 @@ def build_report(
         forensic_data=forensic_data,
         face_boxes=face_boxes,
         extracted_frames=extracted_frames,
+        uncertain=uncertain,
+        warnings=warnings,
+        suspicious_segments=suspicious_segments,
+        raw_model_probability=raw_model_probability,
     )
 
 

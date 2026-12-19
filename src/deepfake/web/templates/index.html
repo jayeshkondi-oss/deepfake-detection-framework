@@ -107,12 +107,12 @@
                             </div>
                             <span id="thresholdVal" class="text-sm font-mono font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">50%</span>
                         </div>
-                        <input type="range" id="thresholdSlider" min="0.30" max="0.90" step="0.05" value="0.50" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600">
+                        <input type="range" id="thresholdSlider" min="0.05" max="0.95" step="0.05" value="0.50" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600">
                         <div class="flex justify-between text-[10px] text-slate-400 font-mono mt-1">
-                            <span>Strict (30%)</span>
+                            <span>Strict (5%)</span>
                             <span>Standard (50%)</span>
                             <span>Conservative / Unseen (65%)</span>
-                            <span>High Precision (90%)</span>
+                            <span>Very conservative (95%)</span>
                         </div>
                     </div>
 
@@ -231,16 +231,17 @@
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                     <div class="space-y-2">
                         <div class="flex items-center space-x-3">
-                            <span id="verdictBadge" class="text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full text-white shadow-sm">AUTHENTIC</span>
+                            <span id="verdictBadge" class="text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full text-white shadow-sm">MODEL RESULT</span>
                             <span id="resultVideoName" class="text-xs text-slate-500 font-mono font-medium">video.mp4</span>
                         </div>
-                        <h2 id="verdictTitle" class="text-2xl sm:text-3xl font-extrabold text-slate-900">Video Verified as Authentic (Real)</h2>
+                        <h2 id="verdictTitle" class="text-2xl sm:text-3xl font-extrabold text-slate-900">Video model result</h2>
                         <div id="verdictPill" class="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-mono font-semibold border">
                             <span id="verdictPillText">Fake Likelihood 12.4% is safely below Threshold 65.0%</span>
                         </div>
+                        <div id="cautionBox" class="hidden mt-3 space-y-1.5 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-3"></div>
                     </div>
                     <div class="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center border-t sm:border-t-0 border-slate-200 pt-4 sm:pt-0">
-                        <span id="verdictPrimaryLabel" class="text-xs text-slate-500 uppercase tracking-wider font-semibold">Authentic Confidence</span>
+                        <span id="verdictPrimaryLabel" class="text-xs text-slate-500 uppercase tracking-wider font-semibold">Model Fake Score</span>
                         <span id="verdictPrimaryVal" class="text-3xl sm:text-4xl font-extrabold text-emerald-600 font-mono">87.6%</span>
                     </div>
                 </div>
@@ -248,11 +249,11 @@
                 <!-- 3 Quick Comparison Metrics: Real, Fake, Threshold -->
                 <div class="grid grid-cols-3 gap-3 mt-6 pt-6 border-t border-slate-200">
                     <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-center">
-                        <div class="text-[11px] text-slate-500 font-medium">Real Confidence</div>
+                        <div class="text-[11px] text-slate-500 font-medium">Model Real Score</div>
                         <div id="quickRealPct" class="text-xl sm:text-2xl font-black text-emerald-600 font-mono mt-0.5">87.6%</div>
                     </div>
                     <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-center">
-                        <div class="text-[11px] text-slate-500 font-medium">Fake Probability</div>
+                        <div class="text-[11px] text-slate-500 font-medium">Model Fake Score</div>
                         <div id="quickFakePct" class="text-xl sm:text-2xl font-black text-indigo-600 font-mono mt-0.5">12.4%</div>
                     </div>
                     <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-center">
@@ -279,13 +280,13 @@
                         <span>Strict (30%)</span>
                         <span>Standard (50%)</span>
                         <span>Unseen (65%)</span>
-                        <span>High Precision (90%)</span>
+                        <span>Very conservative (90%)</span>
                     </div>
                     <div class="mt-3 text-[11px] text-slate-700 bg-white p-3 rounded-lg border border-slate-200 flex items-start space-x-2.5 shadow-sm">
                         <span class="text-indigo-600 font-bold text-sm leading-none mt-0.5">💡</span>
                         <div class="leading-relaxed">
-                            <strong>Why does the video's measured score (<span id="noteFakePct" class="font-mono text-indigo-600 font-bold">12.4%</span>) stay the same?</strong><br>
-                            The percentage measures the video's physical pixels & audio—it doesn't change when you move the threshold. The <strong>Threshold</strong> is the decision cutoff: if the video's Fake Score &ge; Threshold, it is declared <span class="text-rose-600 font-bold">FAKE</span>; otherwise <span class="text-emerald-600 font-bold">REAL</span>.
+                            <strong>Why does the model score (<span id="noteFakePct" class="font-mono text-indigo-600 font-bold">12.4%</span>) stay the same?</strong><br>
+                            The percentage is the model's estimate from sampled video and audio; it stays the same when you move the threshold. The <strong>Threshold</strong> is the decision cutoff. A score above it is classified FAKE and a score below it REAL, unless the analysis is inconclusive.
                         </div>
                     </div>
                 </div>
@@ -297,9 +298,9 @@
                     <div>
                         <h3 class="text-lg font-bold text-slate-900 flex items-center space-x-2">
                             <span class="w-3 h-3 rounded-full bg-indigo-600 animate-ping"></span>
-                            <span>Live Video Playback Forensics (Real/Fake Synchronizer)</span>
+                            <span>Live Video Playback Frame Scores</span>
                         </h3>
-                        <p class="text-xs text-slate-500 mt-0.5">Play the video below to track which moments and frames are Authentic (Real) vs Manipulated (Fake) in real time.</p>
+                        <p class="text-xs text-slate-500 mt-0.5">Play the video to inspect model scores at sampled frames.</p>
                     </div>
                     <div class="flex items-center space-x-2">
                         <span class="text-xs font-mono px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 font-semibold border border-slate-200" id="liveTimeBadge">00:00.0s / 00:00.0s</span>
@@ -313,8 +314,8 @@
                     <!-- Live Forensic Bounding Box Overlay -->
                     <div id="faceMarkerOverlay" class="absolute pointer-events-none transition-all duration-100 border-2 rounded-lg flex flex-col justify-between hidden" style="left: 25%; top: 15%; width: 50%; height: 60%;">
                         <!-- Top Tag on Box -->
-                        <div id="markerTagTop" class="text-[11px] font-mono font-bold px-2 py-0.5 rounded shadow-sm self-start -mt-6 ml-0 transition-colors whitespace-nowrap bg-emerald-600 text-white">
-                            ✓ AUTHENTIC FACE
+                        <div id="markerTagTop" class="text-[11px] font-mono font-bold px-2 py-0.5 rounded shadow-sm self-start -mt-6 ml-0 transition-colors whitespace-nowrap bg-slate-600 text-white">
+                            ESTIMATED INPUT CROP
                         </div>
                         <!-- Corner Reticles -->
                         <div class="w-full h-full flex justify-between items-between p-1">
@@ -322,7 +323,7 @@
                             <span class="w-2 h-2 border-t-2 border-r-2 border-current"></span>
                         </div>
                         <div id="markerTagBottom" class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded self-end -mb-5 mr-0 transition-colors bg-black/80 text-white">
-                            Score: 12.4%
+                            Model score pending
                         </div>
                     </div>
                 </div>
@@ -331,23 +332,23 @@
                 <div class="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-3">
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div class="flex items-center space-x-3">
-                            <span id="liveFrameStatusBadge" class="text-xs font-mono font-black uppercase px-3 py-1.5 rounded-lg text-white bg-emerald-600 shadow-sm flex items-center space-x-1.5">
+                            <span id="liveFrameStatusBadge" class="text-xs font-mono font-black uppercase px-3 py-1.5 rounded-lg text-white bg-slate-600 shadow-sm flex items-center space-x-1.5">
                                 <span class="w-2 h-2 rounded-full bg-white animate-pulse"></span>
-                                <span id="liveFrameStatusText">REAL (Authentic Frame)</span>
+                                <span id="liveFrameStatusText">Awaiting frame score</span>
                             </span>
                             <div>
-                                <div class="text-xs font-bold text-slate-800" id="liveFrameDetailTitle">Natural Facial Dynamics & Texture</div>
-                                <div class="text-[11px] text-slate-500 font-mono" id="liveFrameSubNote">Frame within safe authentic confidence limits</div>
+                                <div class="text-xs font-bold text-slate-800" id="liveFrameDetailTitle">Sampled-frame score</div>
+                                <div class="text-[11px] text-slate-500 font-mono" id="liveFrameSubNote">Play the video to inspect sampled frames.</div>
                             </div>
                         </div>
 
                         <div class="flex items-center space-x-4">
                             <div class="text-right">
-                                <div class="text-[10px] uppercase font-bold text-slate-400">Current Frame Risk</div>
-                                <div id="liveFrameRiskPct" class="text-lg font-black font-mono text-emerald-600">12.4%</div>
+                                <div class="text-[10px] uppercase font-bold text-slate-400">Model Fake Score</div>
+                                <div id="liveFrameRiskPct" class="text-lg font-black font-mono text-slate-600">—</div>
                             </div>
                             <div class="w-28 bg-slate-200 rounded-full h-2.5 overflow-hidden border border-slate-300">
-                                <div id="liveFrameRiskBar" class="bg-emerald-500 h-full rounded-full transition-all duration-100" style="width: 12%"></div>
+                                <div id="liveFrameRiskBar" class="bg-slate-500 h-full rounded-full transition-all duration-100" style="width: 0%"></div>
                             </div>
                         </div>
                     </div>
@@ -355,12 +356,7 @@
                     <!-- COLOR-CODED FORENSIC TIMELINE SCRUBBER STRIP -->
                     <div class="space-y-1.5 pt-2 border-t border-slate-200/80">
                         <div class="flex justify-between items-center text-[11px] text-slate-500 font-mono">
-                            <span class="flex items-center space-x-1">
-                                <span class="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block"></span>
-                                <span>Green = Genuine/Real</span>
-                                <span class="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block ml-2"></span>
-                                <span>Red = Suspicious/Fake</span>
-                            </span>
+                            <span>Segments compare sampled-frame scores with the cutoff.</span>
                             <span class="text-slate-400">Click any segment below to jump to that moment</span>
                         </div>
 
@@ -387,7 +383,7 @@
 
                         <button type="button" id="btnJumpToPeak" class="px-3.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-xs font-bold text-rose-700 flex items-center space-x-1.5 shadow-sm transition">
                             <span>🎯</span>
-                            <span id="jumpToPeakText">Jump to Peak Suspicious Moment (0.0s)</span>
+                            <span id="jumpToPeakText">Jump to Highest Model Score (0.0s)</span>
                         </button>
                     </div>
                 </div>
@@ -405,7 +401,7 @@
                             <p class="text-xs text-slate-500">Plain-English breakdown of forensic evidence and why this decision was reached.</p>
                         </div>
                     </div>
-                    <span id="whyVerdictPill" class="self-start sm:self-auto text-xs font-mono font-bold px-3 py-1 rounded-full border">VERIFIED AUTHENTIC</span>
+                    <span id="whyVerdictPill" class="self-start sm:self-auto text-xs font-mono font-bold px-3 py-1 rounded-full border">MODEL RESULT</span>
                 </div>
 
                 <p id="executiveSummaryText" class="text-sm leading-relaxed text-slate-700 mb-6 bg-slate-50 p-4 rounded-xl border border-slate-200 font-medium">Loading...</p>
@@ -466,7 +462,7 @@
                                 <span>📊</span>
                                 <span>Facial Zone Attention Breakdown</span>
                             </h4>
-                            <p class="text-xs text-slate-500 mt-0.5">Quantifies attention distributed across facial regions (balanced distribution indicates genuine video).</p>
+                            <p class="text-xs text-slate-500 mt-0.5">Shows where the model looked on estimated face crops, not proof of authenticity or manipulation. These values are less reliable when few faces were detected.</p>
                         </div>
                         <span id="primaryZoneTag" class="mt-2 sm:mt-0 text-xs font-mono font-semibold text-indigo-700 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-200">Primary Focus: Balanced Landmarks</span>
                     </div>
@@ -474,11 +470,11 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         <div class="bg-white p-3.5 rounded-lg border border-slate-200 shadow-sm">
                             <div class="flex justify-between items-center text-xs mb-1">
-                                <span class="text-slate-700 font-semibold">Face Border (Cut/Paste)</span>
+                                <span class="text-slate-700 font-semibold">Face Border</span>
                                 <span id="salBoundaryPct" class="font-mono text-indigo-600 font-bold">18.5%</span>
                             </div>
                             <div class="w-full bg-slate-100 rounded-full h-2 mb-2 overflow-hidden border border-slate-200"><div id="barBoundary" class="bg-indigo-500 h-2 rounded-full" style="width: 18%"></div></div>
-                            <p class="text-[11px] text-slate-400">Seam where swapped face is blended into head</p>
+                            <p class="text-[11px] text-slate-400">Outer edge of the face crop</p>
                         </div>
                         <div class="bg-white p-3.5 rounded-lg border border-slate-200 shadow-sm">
                             <div class="flex justify-between items-center text-xs mb-1">
@@ -486,7 +482,7 @@
                                 <span id="salOcularPct" class="font-mono text-indigo-600 font-bold">28.2%</span>
                             </div>
                             <div class="w-full bg-slate-100 rounded-full h-2 mb-2 overflow-hidden border border-slate-200"><div id="barOcular" class="bg-violet-500 h-2 rounded-full" style="width: 28%"></div></div>
-                            <p class="text-[11px] text-slate-400">Gaze consistency and natural blink rates</p>
+                            <p class="text-[11px] text-slate-400">Attention around the eye region</p>
                         </div>
                         <div class="bg-white p-3.5 rounded-lg border border-slate-200 shadow-sm">
                             <div class="flex justify-between items-center text-xs mb-1">
@@ -494,7 +490,7 @@
                                 <span id="salPerioralPct" class="font-mono text-indigo-600 font-bold">24.1%</span>
                             </div>
                             <div class="w-full bg-slate-100 rounded-full h-2 mb-2 overflow-hidden border border-slate-200"><div id="barPerioral" class="bg-amber-500 h-2 rounded-full" style="width: 24%"></div></div>
-                            <p class="text-[11px] text-slate-400">Speech articulation and lip-syncing checks</p>
+                            <p class="text-[11px] text-slate-400">Attention around the mouth region</p>
                         </div>
                         <div class="bg-white p-3.5 rounded-lg border border-slate-200 shadow-sm">
                             <div class="flex justify-between items-center text-xs mb-1">
@@ -502,7 +498,7 @@
                                 <span id="salMidfacePct" class="font-mono text-indigo-600 font-bold">29.2%</span>
                             </div>
                             <div class="w-full bg-slate-100 rounded-full h-2 mb-2 overflow-hidden border border-slate-200"><div id="barMidface" class="bg-emerald-500 h-2 rounded-full" style="width: 29%"></div></div>
-                            <p class="text-[11px] text-slate-400">Natural skin pores and lighting reflectance</p>
+                            <p class="text-[11px] text-slate-400">Attention around the midface region</p>
                         </div>
                     </div>
                 </div>
@@ -512,11 +508,11 @@
                     <div class="flex items-center justify-between mb-2">
                         <h4 class="text-sm font-bold text-slate-900 flex items-center space-x-1.5">
                             <span>🎙️</span>
-                            <span>Voice & Audio Alignment</span>
+                            <span>Audio Attention</span>
                         </h4>
                         <span class="text-[10px] font-mono text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded shadow-sm">Wav2Vec2 Analysis</span>
                     </div>
-                    <p class="text-xs text-slate-500 mb-3">Acoustic waveform synchronization with visual speech gestures.</p>
+                    <p class="text-xs text-slate-500 mb-3">Shows which audio moments influenced the model. This does not verify voice and lip synchronization.</p>
                     <img id="imgAudioAttention" src="" alt="Audio Attention" class="w-full h-56 rounded-lg bg-white object-contain border border-slate-200">
                 </div>
             </div>
@@ -621,6 +617,24 @@
         let selectedFile = null;
         let currentResultData = null;
 
+        function showInconclusive(threshPct) {
+            const fakePct = currentResultData.fake_pct;
+            verdictBanner.className = 'rounded-2xl p-6 sm:p-8 glass-panel border-2 transition-all duration-300 bg-white border-amber-300';
+            verdictBadge.className = 'text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full text-white shadow-sm bg-amber-600';
+            verdictBadge.textContent = 'INCONCLUSIVE';
+            verdictTitle.textContent = 'Result inconclusive';
+            verdictPill.className = 'inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-mono font-semibold border bg-amber-50 text-amber-900 border-amber-200';
+            verdictPillText.textContent = `Model fake score ${fakePct}% is ${fakePct >= threshPct ? 'at or above' : 'below'} the ${threshPct}% cutoff; this is not a reliable verdict.`;
+            verdictPrimaryLabel.textContent = 'Model Fake Score';
+            verdictPrimaryVal.textContent = `${fakePct}%`;
+            verdictPrimaryVal.className = 'text-3xl sm:text-4xl font-extrabold font-mono text-amber-700';
+            whySection.className = 'glass-panel rounded-2xl p-6 sm:p-8 border-l-4 transition-all bg-white border-l-amber-500';
+            whyIcon.textContent = '⚠️';
+            whyTitle.textContent = 'Why is this result inconclusive?';
+            whyVerdictPill.className = 'self-start sm:self-auto text-xs font-mono font-bold px-3 py-1 rounded-full border bg-amber-50 text-amber-900 border-amber-200';
+            whyVerdictPill.textContent = 'INCONCLUSIVE — review warnings';
+        }
+
         thresholdSlider.addEventListener('input', (e) => {
             thresholdVal.textContent = Math.round(e.target.value * 100) + '%';
             if (liveThresholdSlider) liveThresholdSlider.value = e.target.value;
@@ -647,19 +661,25 @@
 
             verdictBanner.className = `rounded-2xl p-6 sm:p-8 glass-panel border-2 transition-all duration-300 bg-white ${isFake ? 'glow-fake border-rose-300' : 'glow-real border-emerald-300'}`;
             verdictBadge.className = `text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full text-white shadow-sm ${isFake ? 'bg-rose-600' : 'bg-emerald-600'}`;
-            verdictBadge.textContent = isFake ? 'MANIPULATED (DEEPFAKE)' : 'AUTHENTIC (REAL)';
-            verdictTitle.textContent = isFake ? 'Video Flagged as Manipulated (Deepfake)' : 'Video Verified as Authentic (Real)';
+            verdictBadge.textContent = isFake ? 'MODEL: FAKE' : 'MODEL: REAL';
+            verdictTitle.textContent = isFake ? 'Video classified as FAKE' : 'Video classified as REAL';
 
             verdictPill.className = `inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-mono font-semibold border ${isFake ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`;
             verdictPillText.textContent = isFake
-                ? `Fake Probability ${fakePct}% EXCEEDS Threshold ${threshPct}% → FLAGGED AS FAKE`
-                : `Fake Probability ${fakePct}% is SAFELY BELOW Threshold ${threshPct}% → VERIFIED AS REAL`;
+                ? `Model fake score ${fakePct}% is at or above the ${threshPct}% cutoff.`
+                : `Model fake score ${fakePct}% is below the ${threshPct}% cutoff.`;
 
             whySection.className = `glass-panel rounded-2xl p-6 sm:p-8 border-l-4 transition-all bg-white ${isFake ? 'border-l-rose-500' : 'border-l-emerald-500'}`;
             whyIcon.textContent = isFake ? '⚠️' : '💡';
-            whyTitle.textContent = isFake ? 'Why is this video classified as FAKE?' : 'Why is this video classified as REAL?';
+            whyTitle.textContent = isFake ? 'Why did the model classify this video as FAKE?' : 'Why did the model classify this video as REAL?';
             whyVerdictPill.className = `self-start sm:self-auto text-xs font-mono font-bold px-3 py-1 rounded-full border ${isFake ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`;
-            whyVerdictPill.textContent = isFake ? 'MANIPULATION DETECTED' : 'GENUINE VIDEO VERIFIED';
+            whyVerdictPill.textContent = isFake ? 'MODEL CLASSIFICATION: FAKE' : 'MODEL CLASSIFICATION: REAL';
+
+            // ponytail: keep the original uncertainty after a cutoff change; rerun analysis to reassess it.
+            if (currentResultData.uncertain) {
+                showInconclusive(threshPct);
+                executiveSummaryText.textContent = `The model fake score is ${fakePct}% at the ${threshPct}% cutoff. The original analysis at ${currentResultData.threshold_pct}% was inconclusive; moving this slider does not re-evaluate the video.`;
+            }
 
             renderTimelineSegments();
             renderExtractedFramesGallery(currentResultData);
@@ -800,17 +820,36 @@
             // 1. Top Verdict Banner
             verdictBanner.className = `rounded-2xl p-6 sm:p-8 glass-panel border-2 transition-all duration-300 bg-white ${isFake ? 'glow-fake border-rose-300' : 'glow-real border-emerald-300'}`;
             verdictBadge.className = `text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full text-white shadow-sm ${isFake ? 'bg-rose-600' : 'bg-emerald-600'}`;
-            verdictBadge.textContent = isFake ? 'MANIPULATED (DEEPFAKE)' : 'AUTHENTIC (REAL)';
+            verdictBadge.textContent = isFake ? 'MODEL: FAKE' : 'MODEL: REAL';
             resultVideoName.textContent = data.filename;
-            verdictTitle.textContent = isFake ? 'Video Flagged as Manipulated (Deepfake)' : 'Video Verified as Authentic (Real)';
+            verdictTitle.textContent = isFake ? 'Video classified as FAKE' : 'Video classified as REAL';
+
+            // Show uncertainty warnings and model-scored time ranges.
+            const cautionBox = document.getElementById('cautionBox');
+            if (cautionBox) {
+                const notes = [...(data.warnings || [])];
+                if (data.suspicious_segments && data.suspicious_segments.length) {
+                    notes.push(`At the original ${data.threshold_pct}% cutoff, sampled-frame scores were above the cutoff: ` +
+                        data.suspicious_segments.map(g =>
+                            `${g.start_seconds}s - ${g.end_seconds}s (peak ${Math.round(g.peak_probability * 100)}%)`
+                        ).join('; '));
+                }
+                cautionBox.textContent = '';
+                notes.forEach(n => {
+                    const d = document.createElement('div');
+                    d.textContent = n;
+                    cautionBox.appendChild(d);
+                });
+                cautionBox.classList.toggle('hidden', notes.length === 0);
+            }
 
             verdictPill.className = `inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-lg text-xs font-mono font-semibold border ${isFake ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`;
             verdictPillText.textContent = isFake
-                ? `Fake Probability ${data.fake_pct}% EXCEEDS Threshold ${data.threshold_pct}% → FLAGGED AS FAKE`
-                : `Fake Probability ${data.fake_pct}% is SAFELY BELOW Threshold ${data.threshold_pct}% → VERIFIED AS REAL`;
+                ? `Model fake score ${data.fake_pct}% is at or above the ${data.threshold_pct}% cutoff.`
+                : `Model fake score ${data.fake_pct}% is below the ${data.threshold_pct}% cutoff.`;
 
-            verdictPrimaryLabel.textContent = isFake ? 'Synthetic Probability' : 'Authentic Confidence';
-            verdictPrimaryVal.textContent = isFake ? `${data.fake_pct}%` : `${data.real_pct}%`;
+            verdictPrimaryLabel.textContent = 'Model Fake Score';
+            verdictPrimaryVal.textContent = `${data.fake_pct}%`;
             verdictPrimaryVal.className = `text-3xl sm:text-4xl font-extrabold font-mono ${isFake ? 'text-rose-600' : 'text-emerald-600'}`;
 
             quickRealPct.textContent = `${data.real_pct}%`;
@@ -821,9 +860,11 @@
             // 2. Plain-English "Why is this video Real / Fake?" Section
             whySection.className = `glass-panel rounded-2xl p-6 sm:p-8 border-l-4 transition-all bg-white ${isFake ? 'border-l-rose-500' : 'border-l-emerald-500'}`;
             whyIcon.textContent = isFake ? '⚠️' : '💡';
-            whyTitle.textContent = isFake ? 'Why is this video classified as FAKE?' : 'Why is this video classified as REAL?';
+            whyTitle.textContent = isFake ? 'Why did the model classify this video as FAKE?' : 'Why did the model classify this video as REAL?';
             whyVerdictPill.className = `self-start sm:self-auto text-xs font-mono font-bold px-3 py-1 rounded-full border ${isFake ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`;
-            whyVerdictPill.textContent = isFake ? 'MANIPULATION DETECTED' : 'GENUINE VIDEO VERIFIED';
+            whyVerdictPill.textContent = isFake ? 'MODEL CLASSIFICATION: FAKE' : 'MODEL CLASSIFICATION: REAL';
+
+            if (data.uncertain) showInconclusive(data.threshold_pct);
 
             executiveSummaryText.textContent = data.executive_summary;
 
@@ -832,10 +873,13 @@
             const reasons = data.simple_reasons || [];
             if (reasons.length) {
                 reasons.forEach(r => {
+                    if (data.uncertain && r.title === 'Model score vs threshold') return;
                     const isPass = r.status === 'PASS';
-                    const col = isPass ? 'text-emerald-700' : 'text-rose-700';
-                    const bg = isPass ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200';
-                    const badge = isPass ? 'PASS' : 'ALERT';
+                    const isInfo = r.status === 'INFO';
+                    const col = isInfo ? 'text-amber-800' : (isPass ? 'text-emerald-700' : 'text-rose-700');
+                    const bg = isInfo ? 'bg-amber-50 border-amber-200' : (isPass ? 'bg-emerald-50 border-emerald-200' : 'bg-rose-50 border-rose-200');
+                    const badge = isInfo ? 'INFO' : (isPass ? 'PASS' : 'ALERT');
+                    const detail = data.uncertain && r.title === 'Low confidence' && data.warnings?.length ? data.warnings.join(' ') : r.detail;
 
                     const card = document.createElement('div');
                     card.className = 'bg-slate-50 p-4 rounded-xl border border-slate-200 flex flex-col justify-between';
@@ -844,7 +888,7 @@
                             <span class="text-xs font-bold text-slate-900">${r.title}</span>
                             <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${col} ${bg}">${badge}</span>
                         </div>
-                        <p class="text-xs text-slate-600 leading-relaxed">${r.detail}</p>
+                        <p class="text-xs text-slate-600 leading-relaxed">${detail}</p>
                     `;
                     reasonsGrid.appendChild(card);
                 });
@@ -852,7 +896,7 @@
 
             // 3. Facial Saliency Breakdown
             const sal = data.anatomical_saliency;
-            primaryZoneTag.textContent = `Primary Focus: ${sal.primary_region}`;
+            primaryZoneTag.textContent = data.uncertain ? 'Estimated crop attention' : `Primary Focus: ${sal.primary_region}`;
             salBoundaryPct.textContent = `${sal.boundary_pct}%`;
             barBoundary.style.width = `${Math.min(100, sal.boundary_pct)}%`;
             barBoundary.className = `h-2 rounded-full ${sal.boundary_pct > 32 ? 'bg-rose-500' : 'bg-indigo-500'}`;
@@ -910,7 +954,7 @@
             const peakTime = data.temporal_dynamics?.peak_timestamp_seconds || 0;
             const peakPct = data.temporal_dynamics?.peak_frame_score_pct || 0;
             if (jumpToPeakText) {
-                jumpToPeakText.textContent = `Jump to Peak Suspicious Moment (${peakTime.toFixed(1)}s - ${peakPct}%)`;
+                jumpToPeakText.textContent = `Jump to Highest Model Score (${peakTime.toFixed(1)}s - ${peakPct}%)`;
             }
             if (btnJumpToPeak) {
                 btnJumpToPeak.onclick = () => {
@@ -932,6 +976,7 @@
             if (!probs.length) return;
 
             const currentThreshPct = parseFloat(thresholdSlider.value) * 100;
+            const uncertain = Boolean(currentResultData.uncertain);
 
             // Remove existing segment divs (keep cursor)
             const children = Array.from(timelineSegmentsBar.children);
@@ -943,8 +988,8 @@
                 const isFakeSegment = prob >= currentThreshPct;
                 const segTime = times[idx] !== undefined ? times[idx] : 0;
                 const segDiv = document.createElement('div');
-                segDiv.className = `h-full flex-1 transition-colors border-r border-black/10 last:border-r-0 ${isFakeSegment ? 'bg-rose-500 hover:bg-rose-600' : 'bg-emerald-500 hover:bg-emerald-600'}`;
-                segDiv.title = `Frame #${idx + 1} (${segTime.toFixed(1)}s): ${prob}% risk [${isFakeSegment ? 'SUSPICIOUS / FAKE' : 'AUTHENTIC / REAL'}]`;
+                segDiv.className = `h-full flex-1 transition-colors border-r border-black/10 last:border-r-0 ${uncertain ? (isFakeSegment ? 'bg-amber-400 hover:bg-amber-500' : 'bg-slate-400 hover:bg-slate-500') : (isFakeSegment ? 'bg-rose-500 hover:bg-rose-600' : 'bg-emerald-500 hover:bg-emerald-600')}`;
+                segDiv.title = `Frame #${idx + 1} (${segTime.toFixed(1)}s): ${prob}% model fake score [${isFakeSegment ? 'ABOVE CUTOFF' : 'BELOW CUTOFF'}]`;
                 segDiv.onclick = (e) => {
                     e.stopPropagation();
                     inspectionVideo.currentTime = segTime;
@@ -967,6 +1012,7 @@
             grid.innerHTML = '';
 
             const currentThreshPct = parseFloat(thresholdSlider.value) * 100;
+            const uncertain = Boolean(data.uncertain);
             const rawFrames = data.extracted_frames && data.extracted_frames.length ? data.extracted_frames : [];
             const td = data.temporal_dynamics || {};
             const probs = td.frame_probabilities || [];
@@ -981,8 +1027,6 @@
                     fake_pct: p,
                     fake_probability: p / 100,
                     is_fake: p >= currentThreshPct,
-                    verdict: p >= currentThreshPct ? 'FAKE' : 'REAL',
-                    reason: p >= currentThreshPct ? 'Elevated anomaly risk detected in spatial-temporal attention' : 'Authentic facial motion and natural skin texture',
                     thumbnail_b64: ''
                 }));
             }
@@ -995,12 +1039,13 @@
                     ...f,
                     fake_pct: fakePct,
                     is_fake: isFake,
-                    verdict: isFake ? 'FAKE' : 'REAL'
+                    verdict: isFake ? 'ABOVE CUTOFF' : 'BELOW CUTOFF',
+                    reason: 'Frame scores are localization estimates, not verified frame verdicts.'
                 };
             });
 
             const fakeFrames = evaluatedFrames.filter(f => f.is_fake);
-            const isVideoFake = (currentResultData.fake_pct >= currentThreshPct) || (fakeFrames.length > 0);
+            const isVideoFake = currentResultData.fake_pct >= currentThreshPct;
 
             if (countBadge) {
                 countBadge.textContent = `${evaluatedFrames.length} Frames Evaluated`;
@@ -1008,28 +1053,33 @@
 
             // Update Alert Banner
             if (alertBox) {
-                if (isVideoFake && fakeFrames.length > 0) {
+                if (uncertain) {
+                    alertBox.className = 'rounded-xl p-4 border flex items-start space-x-3 transition-colors bg-amber-50 border-amber-300 text-amber-950 shadow-sm';
+                    if (alertIcon) alertIcon.textContent = '⚠️';
+                    if (alertTitle) alertTitle.textContent = 'FRAME ANALYSIS INCONCLUSIVE';
+                    if (alertDesc) alertDesc.textContent = 'Frame scores show how the model compares each sample with the cutoff. They do not verify that a frame is authentic or manipulated.';
+                } else if (fakeFrames.length > 0) {
                     alertBox.className = 'rounded-xl p-4 border flex items-start space-x-3 transition-colors bg-rose-50 border-rose-300 text-rose-950 shadow-sm';
                     if (alertIcon) alertIcon.textContent = '🚨';
                     if (alertTitle) {
                         const frameNums = fakeFrames.map(f => `#${f.frame_index}`).join(', ');
                         const minT = Math.min(...fakeFrames.map(f => f.timestamp_seconds)).toFixed(1);
                         const maxT = Math.max(...fakeFrames.map(f => f.timestamp_seconds)).toFixed(1);
-                        alertTitle.textContent = `MANIPULATION DETECTED: Frames ${frameNums} ARE FAKE (${minT}s - ${maxT}s)`;
+                        alertTitle.textContent = `SAMPLED FRAMES ABOVE CUTOFF: ${frameNums} (${minT}s - ${maxT}s)`;
                     }
                     if (alertDesc) {
-                        alertDesc.textContent = `Artificial deepfake artifacts were isolated in ${fakeFrames.length} specific frame(s). Common indicators: synthetic face airbrushing, loss of natural micro-pores, or boundary warping during head movements.`;
+                        alertDesc.textContent = `${fakeFrames.length} sampled frame score(s) exceeded the cutoff. These are heuristic localization scores, not proof that those frames were manipulated.`;
                     }
                 } else if (isVideoFake) {
                     alertBox.className = 'rounded-xl p-4 border flex items-start space-x-3 transition-colors bg-rose-50 border-rose-300 text-rose-950 shadow-sm';
                     if (alertIcon) alertIcon.textContent = '⚠️';
-                    if (alertTitle) alertTitle.textContent = `OVERALL VIDEO FLAGGED AS FAKE (${currentResultData.fake_pct}%)`;
-                    if (alertDesc) alertDesc.textContent = data.executive_summary || 'Multi-modal anomalies detected across audio-visual alignment and facial dynamics.';
+                    if (alertTitle) alertTitle.textContent = `OVERALL VIDEO MODEL SCORE ABOVE CUTOFF (${currentResultData.fake_pct}%)`;
+                    if (alertDesc) alertDesc.textContent = 'The full-video score exceeds the cutoff, although no sampled-frame score does. Video and frame scores use different calculations.';
                 } else {
                     alertBox.className = 'rounded-xl p-4 border flex items-start space-x-3 transition-colors bg-emerald-50 border-emerald-300 text-emerald-950 shadow-sm';
                     if (alertIcon) alertIcon.textContent = '✅';
-                    if (alertTitle) alertTitle.textContent = 'ALL 16 EXTRACTED FRAMES ARE AUTHENTIC (REAL)';
-                    if (alertDesc) alertDesc.textContent = 'No digital face-swapping or generative AI diffusion was found in any frame. Camera sensor grain, microscopic skin pores, and natural illumination are verified across all timestamps.';
+                    if (alertTitle) alertTitle.textContent = 'NO SAMPLED FRAMES ABOVE CUTOFF';
+                    if (alertDesc) alertDesc.textContent = 'The sampled-frame scores are below the cutoff. This does not verify that the video is authentic.';
                 }
             }
 
@@ -1039,7 +1089,7 @@
                 const card = document.createElement('div');
                 card.id = `extracted-frame-card-${idx}`;
                 card.className = `extracted-frame-card group cursor-pointer rounded-xl border p-2 flex flex-col justify-between transition-all duration-150 hover:shadow-md ${
-                    isFake ? 'bg-rose-50/70 border-rose-300 hover:border-rose-500 hover:bg-rose-100/70' : 'bg-emerald-50/70 border-emerald-200 hover:border-emerald-400 hover:bg-emerald-100/70'
+                    uncertain ? 'bg-amber-50/70 border-amber-200 hover:border-amber-400' : (isFake ? 'bg-rose-50/70 border-rose-300 hover:border-rose-500 hover:bg-rose-100/70' : 'bg-emerald-50/70 border-emerald-200 hover:border-emerald-400 hover:bg-emerald-100/70')
                 }`;
                 card.onclick = () => {
                     if (inspectionVideo) {
@@ -1055,16 +1105,16 @@
                             `<div class="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs font-mono"><span>Frame</span><span class="font-bold text-white text-sm">#${frame.frame_index}</span></div>`
                         }
                         <span class="absolute top-1 left-1 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded shadow-sm ${
-                            isFake ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white'
+                            uncertain ? 'bg-amber-600 text-white' : (isFake ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white')
                         }">#${frame.frame_index}</span>
                         <span class="absolute bottom-1 right-1 text-[9px] font-mono font-semibold px-1 py-0.5 rounded bg-black/80 text-white">${frame.timestamp_seconds.toFixed(1)}s</span>
                     </div>
                     <div class="space-y-1">
                         <div class="flex items-center justify-between">
                             <span class="text-[10px] font-mono font-black uppercase px-1.5 py-0.5 rounded ${
-                                isFake ? 'bg-rose-200 text-rose-800 border border-rose-300' : 'bg-emerald-200 text-emerald-800 border border-emerald-300'
+                                uncertain ? 'bg-amber-100 text-amber-900 border border-amber-300' : (isFake ? 'bg-rose-200 text-rose-800 border border-rose-300' : 'bg-emerald-200 text-emerald-800 border border-emerald-300')
                             }">${frame.verdict}</span>
-                            <span class="text-[10px] font-mono font-bold ${isFake ? 'text-rose-600' : 'text-emerald-600'}">${frame.fake_pct.toFixed(0)}% Risk</span>
+                            <span class="text-[10px] font-mono font-bold ${uncertain ? 'text-amber-800' : (isFake ? 'text-rose-600' : 'text-emerald-600')}">${frame.fake_pct.toFixed(0)}% Model Score</span>
                         </div>
                         <p class="text-[10px] text-slate-600 leading-tight line-clamp-2" title="${frame.reason}">${frame.reason}</p>
                     </div>
@@ -1110,32 +1160,38 @@
 
             const frameScore = probs[bestIdx] !== undefined ? probs[bestIdx] : currentResultData.fake_pct;
             const isFrameFake = frameScore >= currentThreshPct;
+            const uncertain = Boolean(currentResultData.uncertain);
             const box = boxes[bestIdx];
 
             // Update HUD status text & bar
             if (liveFrameRiskPct) {
                 liveFrameRiskPct.textContent = `${frameScore.toFixed(1)}%`;
-                liveFrameRiskPct.className = `text-lg font-black font-mono ${isFrameFake ? 'text-rose-600' : 'text-emerald-600'}`;
+                liveFrameRiskPct.className = `text-lg font-black font-mono ${uncertain ? 'text-amber-700' : (isFrameFake ? 'text-rose-600' : 'text-emerald-600')}`;
             }
             if (liveFrameRiskBar) {
                 liveFrameRiskBar.style.width = `${Math.min(100, frameScore)}%`;
-                liveFrameRiskBar.className = `h-full rounded-full transition-all duration-100 ${isFrameFake ? 'bg-rose-500' : 'bg-emerald-500'}`;
+                liveFrameRiskBar.className = `h-full rounded-full transition-all duration-100 ${uncertain ? 'bg-amber-500' : (isFrameFake ? 'bg-rose-500' : 'bg-emerald-500')}`;
             }
 
-            if (isFrameFake) {
+            if (uncertain) {
+                if (liveFrameStatusBadge) liveFrameStatusBadge.className = 'text-xs font-mono font-black uppercase px-3 py-1.5 rounded-lg text-white bg-amber-600 shadow-sm flex items-center space-x-1.5';
+                if (liveFrameStatusText) liveFrameStatusText.textContent = 'INCONCLUSIVE';
+                if (liveFrameDetailTitle) liveFrameDetailTitle.textContent = `Sampled frame #${bestIdx + 1} at ${times[bestIdx].toFixed(1)}s`;
+                if (liveFrameSubNote) liveFrameSubNote.textContent = `Model fake score ${frameScore.toFixed(1)}% vs ${currentThreshPct}% cutoff; this does not verify the frame.`;
+            } else if (isFrameFake) {
                 if (liveFrameStatusBadge) {
                     liveFrameStatusBadge.className = 'text-xs font-mono font-black uppercase px-3 py-1.5 rounded-lg text-white bg-rose-600 shadow-sm flex items-center space-x-1.5';
                 }
-                if (liveFrameStatusText) liveFrameStatusText.textContent = 'FAKE (Manipulated Frame)';
-                if (liveFrameDetailTitle) liveFrameDetailTitle.textContent = `Artificial Anomaly at ${times[bestIdx].toFixed(1)}s (Frame #${bestIdx + 1})`;
-                if (liveFrameSubNote) liveFrameSubNote.textContent = 'Synthetic skin airbrushing, loss of natural pores, or facial seam warping detected on this frame';
+                if (liveFrameStatusText) liveFrameStatusText.textContent = 'SCORE ABOVE CUTOFF';
+                if (liveFrameDetailTitle) liveFrameDetailTitle.textContent = `Sampled frame #${bestIdx + 1} at ${times[bestIdx].toFixed(1)}s`;
+                if (liveFrameSubNote) liveFrameSubNote.textContent = 'The frame score is a localization estimate, not proof of manipulation.';
             } else {
                 if (liveFrameStatusBadge) {
                     liveFrameStatusBadge.className = 'text-xs font-mono font-black uppercase px-3 py-1.5 rounded-lg text-white bg-emerald-600 shadow-sm flex items-center space-x-1.5';
                 }
-                if (liveFrameStatusText) liveFrameStatusText.textContent = 'REAL (Authentic Frame)';
-                if (liveFrameDetailTitle) liveFrameDetailTitle.textContent = `Authentic Physiology at ${times[bestIdx].toFixed(1)}s (Frame #${bestIdx + 1})`;
-                if (liveFrameSubNote) liveFrameSubNote.textContent = 'Natural camera sensor grain, microscopic skin pores, and smooth facial transitions verified';
+                if (liveFrameStatusText) liveFrameStatusText.textContent = 'SCORE BELOW CUTOFF';
+                if (liveFrameDetailTitle) liveFrameDetailTitle.textContent = `Sampled frame #${bestIdx + 1} at ${times[bestIdx].toFixed(1)}s`;
+                if (liveFrameSubNote) liveFrameSubNote.textContent = 'The frame score is a localization estimate, not proof of authenticity.';
             }
 
             // Update Face Marker Overlay Bounding Box
@@ -1147,25 +1203,35 @@
                     faceMarkerOverlay.style.width = `${box.width}%`;
                     faceMarkerOverlay.style.height = `${box.height}%`;
 
-                    if (isFrameFake) {
+                    if (uncertain) {
+                        faceMarkerOverlay.className = 'absolute pointer-events-none transition-all duration-150 border-2 rounded-lg flex flex-col justify-between border-amber-500 bg-amber-500/10 shadow-sm';
+                        if (markerTagTop) {
+                            markerTagTop.className = 'text-[11px] font-mono font-bold px-2 py-0.5 rounded shadow-sm self-start -mt-6 ml-0 transition-colors whitespace-nowrap bg-amber-600 text-white flex items-center space-x-1';
+                            markerTagTop.textContent = 'ESTIMATED INPUT CROP';
+                        }
+                        if (markerTagBottom) {
+                            markerTagBottom.className = 'text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded self-end -mb-5 mr-0 transition-colors bg-amber-950 text-amber-100';
+                            markerTagBottom.textContent = `Model fake score: ${frameScore.toFixed(1)}%`;
+                        }
+                    } else if (isFrameFake) {
                         faceMarkerOverlay.className = 'absolute pointer-events-none transition-all duration-150 border-2 rounded-lg flex flex-col justify-between border-rose-500 bg-rose-500/15 shadow-lg shadow-rose-500/25';
                         if (markerTagTop) {
                             markerTagTop.className = 'text-[11px] font-mono font-bold px-2 py-0.5 rounded shadow-sm self-start -mt-6 ml-0 transition-colors whitespace-nowrap bg-rose-600 text-white flex items-center space-x-1';
-                            markerTagTop.innerHTML = '<span>⚠️ MANIPULATED REGION</span>';
+                            markerTagTop.textContent = 'FACE REGION';
                         }
                         if (markerTagBottom) {
                             markerTagBottom.className = 'text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded self-end -mb-5 mr-0 transition-colors bg-rose-950 text-rose-200';
-                            markerTagBottom.textContent = `Anomaly Risk: ${frameScore.toFixed(1)}%`;
+                            markerTagBottom.textContent = `Model fake score: ${frameScore.toFixed(1)}%`;
                         }
                     } else {
                         faceMarkerOverlay.className = 'absolute pointer-events-none transition-all duration-150 border-2 rounded-lg flex flex-col justify-between border-emerald-500 bg-emerald-500/10 shadow-sm';
                         if (markerTagTop) {
                             markerTagTop.className = 'text-[11px] font-mono font-bold px-2 py-0.5 rounded shadow-sm self-start -mt-6 ml-0 transition-colors whitespace-nowrap bg-emerald-600 text-white flex items-center space-x-1';
-                            markerTagTop.innerHTML = '<span>✓ AUTHENTIC FACE</span>';
+                            markerTagTop.textContent = 'FACE REGION';
                         }
                         if (markerTagBottom) {
                             markerTagBottom.className = 'text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded self-end -mb-5 mr-0 transition-colors bg-emerald-950 text-emerald-200';
-                            markerTagBottom.textContent = `Confidence: ${(100 - frameScore).toFixed(1)}% Real`;
+                            markerTagBottom.textContent = `Model fake score: ${frameScore.toFixed(1)}%`;
                         }
                     }
                 } else {

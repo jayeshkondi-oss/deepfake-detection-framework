@@ -1,15 +1,20 @@
 ---
-title: DeepForensics AI - Deepfake Detection Framework
+title: X Deepvision
 emoji: 🔬
 colorFrom: blue
 colorTo: indigo
-sdk: docker
-app_port: 7860
+sdk: gradio
+sdk_version: 5.20.0
+app_file: gradio_app.py
+short_description: Multi-modal ViT + Wav2Vec2 Deepfake Detector & XAI
+models:
+  - google/vit-base-patch16-224
+  - facebook/wav2vec2-base
 pinned: false
 license: mit
 ---
 
-# Multi-Modal Deepfake Detection Framework (DeepForensics AI)
+# Multi-Modal Deepfake Detection Framework (X Deepvision)
 
 A robust multi-modal deepfake detection and explainable AI (XAI) framework that analyzes both facial visual dynamics and acoustic speech signals to detect manipulated media with high confidence.
 
