@@ -77,6 +77,7 @@ def main():
     print(f"Analyzing {args.video} ...")
     report = predictor.predict(
         args.video,
+        require_usable_faces=True,
         compute_explanations=not args.no_explanations,
         save_visualizations_dir=(
             None if args.no_explanations else args.save_visualizations

@@ -17,8 +17,8 @@ class DeepfakeReport:
     pipeline on one video."""
 
     video_path: str
-    prediction: str  # "REAL" or "FAKE"
-    fake_probability: float
+    prediction: str  # "REAL", "FAKE", or "INCONCLUSIVE" when scoring was skipped
+    fake_probability: float | None
     fake_probability_per_frame: list
     frame_times_seconds: list | None
     visual_saliency_available: bool
@@ -36,6 +36,12 @@ class DeepfakeReport:
 
     def summary(self) -> str:
         """A detailed, human-readable forensic XAI explanation report."""
+        if self.fake_probability is None:
+            return "\n".join([
+                f"Analyzed Video: {self.video_path}",
+                "Final Result  : [INCONCLUSIVE]",
+                *(self.warnings or []),
+            ])
         real_prob = (1.0 - self.fake_probability) * 100
         fake_prob = self.fake_probability * 100
 
@@ -140,6 +146,21 @@ class DeepfakeReport:
 
         out_p = Path(output_path)
         out_p.parent.mkdir(parents=True, exist_ok=True)
+
+        if self.fake_probability is None:
+            out_p.write_text(
+                '<!doctype html><html lang="en"><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                '<title>Inconclusive video analysis</title>'
+                '<main style="max-width:42rem;margin:8vh auto;padding:1.5rem;'
+                'font:1.1rem/1.6 system-ui;color:#1e293b">'
+                '<strong style="color:#92400e">INCONCLUSIVE</strong>'
+                '<h1>Insufficient face detail</h1>'
+                f'<p>{escape(Path(self.video_path).name)}</p>'
+                + ''.join(f'<p>{escape(w)}</p>' for w in self.warnings or [])
+                + '</main></html>', encoding="utf-8",
+            )
+            return str(out_p)
 
         def img_to_base64(path_str):
             if not path_str or not Path(path_str).exists():

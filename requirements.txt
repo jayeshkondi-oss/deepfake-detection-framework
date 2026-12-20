@@ -3,7 +3,7 @@ torchaudio
 torchvision
 transformers>=4.40
 mediapipe>=0.10
-opencv-python
+opencv-python>=4.8
 numpy
 soundfile
 matplotlib

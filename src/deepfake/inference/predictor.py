@@ -29,8 +29,10 @@ from deepfake.explainability.visualize import (
     save_visual_saliency,
 )
 from deepfake.inference.verdict import (
+    MIN_FACE_CROP_SIDE,
     apply_temperature,
     decide,
+    face_coverage_warning,
     frame_reason,
     per_frame_metrics,
     quality_warnings,
@@ -43,7 +45,7 @@ from deepfake.training.checkpoint import CheckpointManager
 class DeepfakePredictor:
     """
     Loads a trained DeepfakeDetector and runs the complete pipeline on a single video file.
-    Includes temporal face-tracking interpolation, test-time augmentation (TTA),
+    Includes sampled face detection, test-time augmentation (TTA),
     and comprehensive multi-modal forensic diagnostics.
     """
 
@@ -95,7 +97,7 @@ class DeepfakePredictor:
 
         self.model.eval()
 
-        self.face_detector = FaceDetector(min_confidence=0.5)
+        self.face_detector = FaceDetector()
         self.frame_preprocessor = FramePreprocessor(image_size=image_size)
         self.face_margin = face_margin
         self.audio_extractor = AudioWindowExtractor(
@@ -108,86 +110,31 @@ class DeepfakePredictor:
         self.temporal_explainer = TemporalExplainer(self.model)
         self.forensic_analyzer = ForensicAnalyzer(grid_size=14)
 
-    def _load_frames_and_audio(self, video_path: Path):
+    def _sample_faces(self, video_path: Path):
         with VideoLoader(video_path) as loader:
-            raw_frames = loader.sample_frames(self.num_frames)
+            frames = loader.sample_frames(self.num_frames)
             metadata = loader.get_metadata()
 
-        # Collect detections across all frames
-        indexed_dets = []
-        for i, frame in enumerate(raw_frames):
-            rgb_frame = frame[:, :, ::-1]
-            detections = self.face_detector.detect(rgb_frame)
-            if detections:
-                best = max(detections, key=lambda d: d.confidence)
-                indexed_dets.append((i, best.bbox))
-
-        face_crops = []
-        h, w = raw_frames[0].shape[:2]
-
-        # Robust Temporal Bounding Box Interpolation & Tracking (np.interp handles clamping & linear interp)
-        if indexed_dets:
-            known_indices = [d[0] for d in indexed_dets]
-            known_boxes = np.array([d[1] for d in indexed_dets], dtype=float)
-            all_boxes = np.array([np.interp(range(len(raw_frames)), known_indices, known_boxes[:, k]) for k in range(4)]).T.astype(int)
-
-
-            for i, frame in enumerate(raw_frames):
-                x1, y1, x2, y2 = all_boxes[i]
-                bw = x2 - x1
-                bh = y2 - y1
-                bx1 = max(0, int(x1 - bw * self.face_margin))
-                by1 = max(0, int(y1 - bh * self.face_margin))
-                bx2 = min(w, int(x2 + bw * self.face_margin))
-                by2 = min(h, int(y2 + bh * self.face_margin))
-                crop = frame[by1:by2, bx1:bx2]
-                if crop.size == 0:
-                    crop = frame
-                face_crops.append(crop)
-        else:
-            # Fallback: portrait center crop prior (upper 65% height, center 70% width)
-            for frame in raw_frames:
-                cy1 = int(h * 0.10)
-                cy2 = int(h * 0.75)
-                cx1 = int(w * 0.15)
-                cx2 = int(w * 0.85)
-                face_crops.append(frame[cy1:cy2, cx1:cx2])
-
-        frames_tensor = self.frame_preprocessor.process_frames(face_crops)
-
-        try:
-            audio_tensor = self.audio_extractor.extract(video_path)
-        except Exception:
-            num_samples = int(
-                self.audio_sample_rate * self.audio_duration_seconds
-            )
-            audio_tensor = torch.zeros(num_samples, dtype=torch.float32)
+        crops, faces = self.face_detector.crop_sequence(frames, self.face_margin)
+        boxes = []
+        for frame, face, crop in zip(frames, faces, crops):
+            if face is None:
+                boxes.append(None)
+                continue
+            h, w = frame.shape[:2]
+            x1, y1, x2, y2 = face.bbox
+            boxes.append({
+                "left": round(x1 * 100 / w, 1),
+                "top": round(y1 * 100 / h, 1),
+                "width": round((x2 - x1) * 100 / w, 1),
+                "height": round((y2 - y1) * 100 / h, 1),
+                "usable": min(crop.shape[:2]) >= MIN_FACE_CROP_SIDE,
+            })
 
         sampled_fps = None
-        if metadata.get("fps", 0) > 0 and metadata.get("frame_count", 0) > 0:
-            video_duration = metadata["frame_count"] / metadata["fps"]
-            if video_duration > 0:
-                sampled_fps = self.num_frames / video_duration
-
-        norm_boxes = []
-        if indexed_dets:
-            for i in range(len(raw_frames)):
-                x1, y1, x2, y2 = all_boxes[i]
-                norm_boxes.append({
-                    "left": round(max(0.0, float(x1) / w) * 100, 1),
-                    "top": round(max(0.0, float(y1) / h) * 100, 1),
-                    "width": round(min(100.0, float(x2 - x1) / w) * 100, 1),
-                    "height": round(min(100.0, float(y2 - y1) / h) * 100, 1),
-                })
-        else:
-            norm_boxes = [{"left": 25.0, "top": 15.0, "width": 50.0, "height": 60.0} for _ in raw_frames]
-
-        face_found_ratio = len(indexed_dets) / max(len(raw_frames), 1)
-        return (
-            frames_tensor, audio_tensor, sampled_fps, face_crops, norm_boxes,
-            face_found_ratio,
-        )
-
+        if metadata["fps"] > 0 and metadata["frame_count"] > 0:
+            sampled_fps = self.num_frames * metadata["fps"] / metadata["frame_count"]
+        return crops, boxes, sampled_fps
 
     @torch.no_grad()
     def predict(
@@ -196,6 +143,7 @@ class DeepfakePredictor:
         compute_explanations: bool = True,
         save_visualizations_dir: str | Path | None = None,
         threshold: float | None = None,
+        require_usable_faces: bool = False,
     ) -> DeepfakeReport:
         """
         Run the full pipeline on one video.
@@ -203,16 +151,29 @@ class DeepfakePredictor:
         The verdict is the trained model's probability (flip-averaged,
         optionally temperature-calibrated) compared with `threshold`.
         Blur/noise measurements are reported as caveats and never change it.
-        Borderline scores, or videos where no face was found, are marked
-        `report.uncertain`.
+        User-facing callers set require_usable_faces to abstain before scoring
+        insufficient footage. Diagnostic callers can still inspect raw scores.
         """
         thr = self.fake_threshold if threshold is None else float(threshold)
         video_path = Path(video_path)
 
-        (frames_tensor, audio_tensor, sampled_fps, face_crops, norm_boxes,
-         face_found_ratio) = self._load_frames_and_audio(video_path)
+        face_crops, norm_boxes, sampled_fps = self._sample_faces(video_path)
+        face_warning = face_coverage_warning(norm_boxes)
+        if require_usable_faces and face_warning:
+            return DeepfakeReport(
+                video_path=str(video_path), prediction="INCONCLUSIVE",
+                fake_probability=None, fake_probability_per_frame=[],
+                frame_times_seconds=None, visual_saliency_available=False,
+                audio_importance_available=False, threshold=thr,
+                face_boxes=norm_boxes, uncertain=True, warnings=[face_warning],
+            )
 
-        frames_tensor = frames_tensor.to(self.device)
+        frames_tensor = self.frame_preprocessor.process_frames(face_crops).to(self.device)
+        try:
+            audio_tensor = self.audio_extractor.extract(video_path)
+        except Exception:
+            num_samples = int(self.audio_sample_rate * self.audio_duration_seconds)
+            audio_tensor = torch.zeros(num_samples, dtype=torch.float32)
         audio_tensor = audio_tensor.to(self.device)
 
         # Test-time augmentation (horizontal flip) and an audio-robust blend:
@@ -242,7 +203,7 @@ class DeepfakePredictor:
             fake_probability,
             threshold=thr,
             uncertain_margin=self.uncertain_margin,
-            face_found_ratio=face_found_ratio,
+            face_warning=face_warning,
         )
         is_fake = decision["prediction"] == "FAKE"
         warnings = decision["warnings"] + quality_warnings(

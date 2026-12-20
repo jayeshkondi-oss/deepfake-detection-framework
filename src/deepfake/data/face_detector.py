@@ -1,12 +1,12 @@
 """
 face_detector.py
-Face detection using MediaPipe's Face Detector task
-(BlazeFace short-range model, models/mediapipe/blaze_face_short_range.tflite).
+Use BlazeFace for close-ups and OpenCV YuNet when detections are sparse.
 """
 
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
 import numpy as np
 import mediapipe as mp
 from mediapipe.tasks.python import BaseOptions
@@ -22,6 +22,8 @@ DEFAULT_MODEL_PATH = (
     / "mediapipe"
     / "blaze_face_short_range.tflite"
 )
+# https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+YUNET_MODEL_PATH = DEFAULT_MODEL_PATH.parents[1] / "yunet" / "face_detection_yunet_2023mar.onnx"
 
 
 @dataclass
@@ -94,10 +96,12 @@ class FaceDetector:
         detections = []
         for detection in result.detections:
             box = detection.bounding_box
-            x1 = box.origin_x
-            y1 = box.origin_y
-            x2 = box.origin_x + box.width
-            y2 = box.origin_y + box.height
+            x1 = max(0, box.origin_x)
+            y1 = max(0, box.origin_y)
+            x2 = min(frame.shape[1], box.origin_x + box.width)
+            y2 = min(frame.shape[0], box.origin_y + box.height)
+            if x2 <= x1 or y2 <= y1:
+                continue
 
             confidence = (
                 detection.categories[0].score
@@ -113,6 +117,53 @@ class FaceDetector:
             )
 
         return detections
+
+    @staticmethod
+    def _detect_distant_faces(frames: list[np.ndarray]) -> list[FaceDetection | None]:
+        # Input size is mutable, so keep the network local to this video.
+        net = cv2.FaceDetectorYN.create(str(YUNET_MODEL_PATH), "", (320, 320), score_threshold=0.8)
+        faces = []
+        for frame in frames:
+            h, w = frame.shape[:2]
+            scale = min(1.0, 800 / max(w, h))
+            view = frame
+            if scale < 1:
+                size = (max(1, round(w * scale)), max(1, round(h * scale)))
+                view = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+            vh, vw = view.shape[:2]
+            net.setInputSize((vw, vh))
+            _, detections = net.detect(view)
+            if detections is None or not len(detections):
+                faces.append(None)
+                continue
+            # ponytail: prefer the foreground face. Following one person in a
+            # moving crowd would require tracking across samples.
+            best = max(detections, key=lambda row: row[2] * row[3])
+            x, y, bw, bh = map(float, best[:4])
+            x1, y1 = max(0, round(x * w / vw)), max(0, round(y * h / vh))
+            x2, y2 = min(w, round((x + bw) * w / vw)), min(h, round((y + bh) * h / vh))
+            if x2 <= x1 or y2 <= y1:
+                faces.append(None)
+                continue
+            faces.append(FaceDetection((x1, y1, x2, y2), float(best[-1])))
+        return faces
+
+    def crop_sequence(
+        self, frames: list[np.ndarray], margin: float = 0.2
+    ) -> tuple[list[np.ndarray], list[FaceDetection | None]]:
+        """Return BGR crops and observed detections aligned with the sampled frames."""
+        faces = [
+            max(self.detect(frame[:, :, ::-1]), key=lambda d: d.confidence, default=None)
+            for frame in frames
+        ]
+        if sum(face is not None for face in faces) * 2 < len(frames):
+            # Recheck the whole sequence. Isolated BlazeFace hits can be clothing or objects.
+            faces = self._detect_distant_faces(frames)
+        crops = [
+            self.crop_face(frame, face, margin) if face else frame
+            for frame, face in zip(frames, faces)
+        ]
+        return crops, faces
 
     def crop_face(
         self,

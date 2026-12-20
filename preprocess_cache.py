@@ -34,18 +34,7 @@ def process_video(video_path, face_detector, preprocessor, audio_extractor):
     with VideoLoader(video_path) as loader:
         raw_frames = loader.sample_frames(NUM_FRAMES)
 
-    face_frames = []
-    for frame in raw_frames:
-        rgb_frame = frame[:, :, ::-1]
-        detections = face_detector.detect(rgb_frame)
-        if detections:
-            best = max(detections, key=lambda d: d.confidence)
-            face_frames.append(
-                face_detector.crop_face(frame, best, margin=FACE_MARGIN)
-            )
-        else:
-            face_frames.append(frame)
-
+    face_frames, _ = face_detector.crop_sequence(raw_frames, FACE_MARGIN)
     frames_tensor = preprocessor.process_frames(face_frames)
 
     try:

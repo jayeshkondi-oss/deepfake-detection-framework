@@ -61,3 +61,18 @@ def test_no_visualizations_saved_by_default(predictor, sample_video):
     report = predictor.predict(sample_video)
 
     assert report.visualization_paths is None
+
+
+def test_insufficient_faces_skip_scoring_and_hide_scores(predictor, sample_video, tmp_path):
+    # The test pattern has no face. A guessed box or a change in cutoff should
+    # never turn this into a scored result.
+    report = predictor.predict(sample_video, threshold=0.05, require_usable_faces=True)
+    assert report.face_boxes == [None] * 4
+    assert report.uncertain and report.prediction == "INCONCLUSIVE"
+    assert report.fake_probability is None and not report.fake_probability_per_frame
+    assert "No face was detected" in report.summary()
+    path = tmp_path / "report.html"
+    report.generate_html_report(path)
+    html = path.read_text(encoding="utf-8")
+    assert "INCONCLUSIVE" in html and "No face was detected" in html
+    assert "FAKE" not in html and "REAL" not in html

@@ -16,7 +16,7 @@ license: mit
 
 # Multi-Modal Deepfake Detection Framework (X Deepvision)
 
-A robust multi-modal deepfake detection and explainable AI (XAI) framework that analyzes both facial visual dynamics and acoustic speech signals to detect manipulated media with high confidence.
+The detector estimates manipulation from video frames and audio. For the web app, Gradio and CLI, at least 8 of 16 samples must contain a face crop measuring at least 96 pixels on each side before resizing. This is a provisional quality check. With insufficient face detail, the result is **INCONCLUSIVE** and the classifier skips scoring.
 
 ## Core Architecture
 - **Vision Backbone**: Pretrained Vision Transformer (ViT-Base/16) for spatial patch attention.
@@ -27,4 +27,4 @@ A robust multi-modal deepfake detection and explainable AI (XAI) framework that 
   - 14×14 patch attention rollout heatmap.
   - Per-frame manipulation timeline localization.
   - Acoustic cross-modal synchronization spectrogram.
-  - MediaPipe landmark face tracking with +20% margin expansion.
+  - MediaPipe face detection with 20% crop margins. If fewer than half the samples have detections, the full sequence is checked with [OpenCV YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) ([MIT license](models/yunet/LICENSE)).

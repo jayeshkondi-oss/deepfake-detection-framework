@@ -3,8 +3,8 @@ demo_preprocessing.py
 Interactive Preprocessing Visualizer for Academic/Faculty Demonstrations.
 
 Demonstrates:
-1. Video Uniform Temporal Frame Sampling (Decord)
-2. Face Detection & 20% Margin Expansion (MediaPipe)
+1. Video Uniform Temporal Frame Sampling (OpenCV)
+2. Face Detection & 20% Margin Expansion (MediaPipe and YuNet)
 3. 224x224 Tensor Resizing & Normalization (OpenCV + PyTorch)
 4. Audio Track Demuxing & 16kHz Waveform Windowing (FFmpeg + PyTorch)
 5. Generates an interactive visual HTML dashboard with side-by-side comparisons
@@ -14,6 +14,7 @@ Demonstrates:
 import os
 import sys
 import argparse
+from html import escape
 from pathlib import Path
 import cv2
 import numpy as np
@@ -41,7 +42,7 @@ def run_preprocessing_demo(video_path: str, output_dir: str = "outputs/preproces
     # -------------------------------------------------------------
     # 1. Video Loading & Uniform Sampling
     # -------------------------------------------------------------
-    print("\n[Step 1] Loading video and uniformly sampling 16 frames via Decord...")
+    print("\n[Step 1] Loading video and uniformly sampling 16 frames via OpenCV...")
     with VideoLoader(video_path) as loader:
         fps = loader.fps
         total_frames = loader.frame_count
@@ -57,30 +58,21 @@ def run_preprocessing_demo(video_path: str, output_dir: str = "outputs/preproces
     # -------------------------------------------------------------
     # 2. Face Detection with 20% Margin Expansion
     # -------------------------------------------------------------
-    print("\n[Step 2] Detecting facial landmarks & applying 20% margin (MediaPipe)...")
-    face_detector = FaceDetector(min_confidence=0.25)
-    detected_boxes = []
-    face_crops = []
+    print("\n[Step 2] Detecting faces and applying a 20% margin...")
+    with FaceDetector() as face_detector:
+        face_crops, detections = face_detector.crop_sequence(raw_frames)
     annotated_frames = []
 
-    for idx, frame in enumerate(raw_frames):
-        rgb_frame = frame[:, :, ::-1]
-        detections = face_detector.detect(rgb_frame)
+    for frame, best_det in zip(raw_frames, detections):
         annotated = frame.copy()
 
-        if detections:
-            best_det = max(detections, key=lambda d: d.confidence)
+        if best_det:
             box = best_det.bbox  # (x1, y1, x2, y2)
-            detected_boxes.append(box)
 
             # Draw original tight bounding box (Blue)
             cv2.rectangle(annotated, (box[0], box[1]), (box[2], box[3]), (255, 100, 0), 2)
             cv2.putText(annotated, f"Tight BBox ({best_det.confidence*100:.0f}%)", 
                         (box[0], max(20, box[1] - 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 100, 0), 2)
-
-            # Crop with 20% margin
-            crop = face_detector.crop_face(frame, best_det, margin=0.2)
-            face_crops.append(crop)
 
             # Calculate and draw 20% margin box (Green)
             h, w = frame.shape[:2]
@@ -94,7 +86,6 @@ def run_preprocessing_demo(video_path: str, output_dir: str = "outputs/preproces
             cv2.putText(annotated, "Crop (+20% Margin: Hairline & Jaw)", 
                         (x1_m, min(h - 10, y2_m + 25)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
         else:
-            face_crops.append(frame)
             cv2.putText(annotated, "No Face Detected (Fallback: Full Frame)", 
                         (30, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
 
@@ -118,7 +109,7 @@ def run_preprocessing_demo(video_path: str, output_dir: str = "outputs/preproces
     print(f"    -> Tensor Value Range:  Min={frames_tensor.min():.2f}, Max={frames_tensor.max():.2f}")
 
     # Save 16-crop montage grid with colored localization borders
-    extracted_frames = getattr(report, "extracted_frames", None) or []
+    extracted_frames = (report.extracted_frames or []) if report and not report.uncertain else []
 
     fig, axes = plt.subplots(2, 8, figsize=(18, 5.5))
     fig.suptitle("Step 3: 16 Uniform Temporal Face Crops (Resized to 224x224 px for ViT-Base)", fontsize=14, fontweight='bold')
@@ -205,45 +196,21 @@ def run_preprocessing_demo(video_path: str, output_dir: str = "outputs/preproces
     # -------------------------------------------------------------
     # 5. Build Academic HTML Presentation Dashboard with Step 3.5
     # -------------------------------------------------------------
-    overall_prediction = getattr(report, "prediction", "N/A") if report else "N/A"
-    overall_fake_pct = (getattr(report, "fake_probability", 0.0) * 100) if report else 0.0
-    overall_thresh_pct = (getattr(report, "threshold", 0.5) * 100) if report else 50.0
-    is_overall_fake = overall_prediction == "FAKE"
-
-    verdict_badge_color = "#ef4444" if is_overall_fake else "#22c55e"
-    verdict_badge_bg = "rgba(239, 68, 68, 0.2)" if is_overall_fake else "rgba(34, 197, 94, 0.2)"
-    verdict_border = "#ef4444" if is_overall_fake else "#22c55e"
-
-    fake_frames = [f for f in extracted_frames if f.get("is_fake")]
-    fake_count = len(fake_frames)
-
-    if is_overall_fake and fake_count > 0:
-        alert_bg = "rgba(239, 68, 68, 0.12)"
-        alert_border = "#ef4444"
-        alert_text_color = "#fca5a5"
-        frame_nums = ", ".join(f"#{f['frame_index']}" for f in fake_frames)
-        t_min = min(f['timestamp_seconds'] for f in fake_frames)
-        t_max = max(f['timestamp_seconds'] for f in fake_frames)
-        alert_title = f"🚨 DEEPFAKE MANIPULATION DETECTED: {fake_count} OF 16 FRAMES FLAGGED ({t_min:.1f}s - {t_max:.1f}s)"
-        alert_desc = f"Localized artificial manipulation isolated in frames {frame_nums}. Key forensic indicators: synthetic generative diffusion, facial seam feathering, and loss of microscopic skin pores."
-    elif is_overall_fake:
-        alert_bg = "rgba(239, 68, 68, 0.12)"
-        alert_border = "#ef4444"
-        alert_text_color = "#fca5a5"
-        alert_title = f"⚠️ VIDEO FLAGGED AS MANIPULATED ({overall_fake_pct:.1f}% Confidence)"
-        alert_desc = "Multi-modal cross-attention anomalies and speech desynchronization identified across sampled temporal segments."
-    elif report:
-        alert_bg = "rgba(34, 197, 94, 0.12)"
-        alert_border = "#22c55e"
-        alert_text_color = "#86efac"
-        alert_title = "✅ ALL 16 EXTRACTED FRAMES AUTHENTIC (REAL)"
-        alert_desc = "Every sampled frame passes biometric verification with natural camera sensor grain, microscopic skin pores, and authentic physiological continuity."
+    if not report:
+        verdict_border = "#38bdf8"
+        alert_title = "Preprocessing preview"
+        alert_desc = "Run analysis to inspect the model scores for this video."
+    elif report.uncertain:
+        verdict_border = "#f59e0b"
+        alert_title = "INCONCLUSIVE"
+        alert_desc = escape(" ".join(report.warnings or []))
     else:
-        alert_bg = "rgba(56, 189, 248, 0.12)"
-        alert_border = "#38bdf8"
-        alert_text_color = "#38bdf8"
-        alert_title = "ℹ️ STANDALONE PREPROCESSING INSPECTION"
-        alert_desc = "Run video inference from the web UI to view real-time deepfake classification for each individual frame."
+        verdict_border = "#ef4444" if report.prediction == "FAKE" else "#22c55e"
+        alert_title = f"Model classification: {report.prediction}"
+        alert_desc = (
+            f"The model scored this video {report.fake_probability:.1%} fake "
+            f"at a {report.threshold:.1%} cutoff. Frame scores are estimates."
+        )
 
     rows_html = ""
     if extracted_frames:
@@ -271,14 +238,9 @@ def run_preprocessing_demo(video_path: str, output_dir: str = "outputs/preproces
             </tr>
             """
     else:
-        rows_html = '<tr><td colspan="5" style="text-align: center; color: #94a3b8; padding: 20px;">Upload and analyze a video in the web interface to view live per-frame deepfake tracking results.</td></tr>'
+        rows_html = '<tr><td colspan="5" style="text-align: center; color: #94a3b8; padding: 20px;">No frame classifications available.</td></tr>'
 
-    verdict_badge_html = (
-        f'<div style="margin-top: 14px; display: inline-flex; align-items: center; gap: 12px; padding: 6px 14px; border-radius: 999px; background: {verdict_badge_bg}; border: 1px solid {verdict_border};">'
-        f'<span style="font-weight: 800; color: {verdict_badge_color}; font-size: 14px;">VERDICT: {overall_prediction}</span>'
-        f'<span style="font-family: monospace; font-size: 12px; color: #cbd5e1;">Fake Risk: {overall_fake_pct:.1f}% (Threshold: {overall_thresh_pct:.1f}%)</span>'
-        f'</div>'
-    ) if report else ""
+    verdict_badge_html = f'<strong style="color:{verdict_border}">{alert_title}</strong>' if report else ""
 
     html_content = f"""<!DOCTYPE html>
 <html lang="en">
@@ -324,16 +286,16 @@ def run_preprocessing_demo(video_path: str, output_dir: str = "outputs/preproces
                 </p>
             </div>
             <div>
-                <p><b>Why MediaPipe + 20% Margin?</b></p>
+                <p><b>How face crops are selected</b></p>
                 <ul style="color: #cbd5e1; font-size: 14px; line-height: 1.6;">
-                    <li><b>Eliminates Distractions:</b> Filters out backgrounds, clothing, and irrelevant motion so the model focuses 100% on the face.</li>
-                    <li><b>Preserves Boundary Artifacts:</b> Deepfake face-swapping algorithms leave their primary feathering and blending errors at the forehead hairline and under the chin. Tight crops delete this evidence; the 20% margin keeps it intact.</li>
-                    <li><b>Uniform Temporal Decord Sampling:</b> Extracts 16 frames spaced evenly across the full duration rather than just the first second.</li>
+                    <li>When MediaPipe finds a face in fewer than half the samples, YuNet checks the full sequence for smaller faces.</li>
+                    <li>A 20% margin includes the area around the forehead and chin.</li>
+                    <li>Frames without a detection use the full image and do not count toward face coverage.</li>
                 </ul>
                 <div class="code-box">
                     Frames Sampled: 16 uniformly spaced<br/>
                     Sampling Interval: ~{total_frames/16:.1f} frames apart<br/>
-                    Detector: MediaPipe Face SSD MobileNet<br/>
+                    Samples with a face: {sum(d is not None for d in detections)} of {len(detections)}<br/>
                     Expansion Margin: 0.2 (20% on each side)
                 </div>
             </div>
@@ -356,8 +318,8 @@ def run_preprocessing_demo(video_path: str, output_dir: str = "outputs/preproces
     <!-- Step 3.5: Per-Frame Forensic Face Tracking & Localization -->
     <div class="step-card">
         <h2><span class="badge" style="background: {verdict_border};">STEP 3.5</span> Per-Frame Deepfake Localization & Tracking</h2>
-        <div style="background: {alert_bg}; border: 1px solid {alert_border}; border-radius: 8px; padding: 16px; margin-bottom: 20px;">
-            <h3 style="margin: 0 0 6px 0; font-size: 15px; color: {alert_text_color}; font-weight: bold;">{alert_title}</h3>
+        <div style="background: {verdict_border}1f; border: 1px solid {verdict_border}; border-radius: 8px; padding: 16px; margin-bottom: 20px;">
+            <h3 style="margin: 0 0 6px 0; font-size: 15px; color: {verdict_border}; font-weight: bold;">{alert_title}</h3>
             <p style="margin: 0; font-size: 13px; color: #cbd5e1; line-height: 1.5;">{alert_desc}</p>
         </div>
         <table>

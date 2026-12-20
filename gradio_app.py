@@ -92,10 +92,16 @@ def analyze_video(
     # Perform prediction with full XAI visualizations
     report = predictor.predict(
         video_path=video_path,
+        require_usable_faces=True,
         compute_explanations=True,
         save_visualizations_dir=vis_dir,
         threshold=float(threshold),
     )
+
+    if report.fake_probability is None:
+        detail = " ".join(report.warnings or [])
+        banner = f"<h2>INCONCLUSIVE</h2><p>{escape(detail)}</p>"
+        return banner, {}, None, None, None, detail, asdict(report)
 
     is_fake = report.prediction == "FAKE"
     fake_prob = float(report.fake_probability)

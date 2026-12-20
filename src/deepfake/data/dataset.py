@@ -150,25 +150,7 @@ class DeepfakeDataset(Dataset):
         with VideoLoader(video_path) as loader:
             raw_frames = loader.sample_frames(self.num_frames)
 
-        detector = self._get_face_detector()
-
-        face_frames = []
-        for frame in raw_frames:
-            # MediaPipe expects RGB; OpenCV frames are BGR.
-            rgb_frame = frame[:, :, ::-1]
-            detections = detector.detect(rgb_frame)
-
-            if detections:
-                best = max(detections, key=lambda d: d.confidence)
-                face_frames.append(
-                    detector.crop_face(frame, best, margin=self.face_margin)
-                )
-            else:
-                # No face found in this frame -- fall back to the
-                # full frame rather than dropping it, so every video
-                # still yields exactly num_frames.
-                face_frames.append(frame)
-
+        face_frames, _ = self._get_face_detector().crop_sequence(raw_frames, self.face_margin)
         frames_tensor = self._preprocessor.process_frames(face_frames)
 
         # Apply augmentation only during training (augment=True).

@@ -150,7 +150,7 @@
                         <div id="progressBar" class="bg-gradient-to-r from-sky-500 via-indigo-500 to-emerald-400 h-2.5 rounded-full transition-all duration-300" style="width: 5%"></div>
                     </div>
                     <div class="flex justify-between text-[11px] font-mono text-slate-400">
-                        <span id="loadingStepStatusText">Initializing Decord Video Decoder...</span>
+                        <span id="loadingStepStatusText">Opening video…</span>
                         <span id="loadingStepTimeEstimate">Active</span>
                     </div>
                 </div>
@@ -167,7 +167,7 @@
                                 <h4 class="text-xs font-bold text-slate-200">Uniform Temporal Sampling</h4>
                                 <span id="stepBadge1" class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400">Waiting</span>
                             </div>
-                            <p class="text-[11px] text-slate-400 mt-0.5">16 frames sampled uniformly across 0% to 100% via Decord</p>
+                            <p class="text-[11px] text-slate-400 mt-0.5">16 frames sampled across the video</p>
                         </div>
                     </div>
 
@@ -178,7 +178,7 @@
                         </div>
                         <div class="flex-1 min-w-0">
                             <div class="flex items-center justify-between">
-                                <h4 class="text-xs font-bold text-slate-200">MediaPipe Face Tracking</h4>
+                                <h4 class="text-xs font-bold text-slate-200">Face detection</h4>
                                 <span id="stepBadge2" class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400">Waiting</span>
                             </div>
                             <p class="text-[11px] text-slate-400 mt-0.5">+20% expanded boundary crop retains forehead & jaw seams</p>
@@ -226,6 +226,12 @@
         </div>
 
         <div id="resultsSection" class="hidden space-y-8 max-w-5xl mx-auto">
+            <section id="insufficientFaces" role="status" class="hidden rounded-2xl p-6 sm:p-8 bg-amber-50 border border-amber-300 text-amber-950">
+                <span class="text-xs font-bold uppercase tracking-wider">Inconclusive</span>
+                <h2 class="mt-2 text-2xl font-bold">Insufficient face detail</h2>
+                <p id="faceWarning" class="mt-3 text-sm leading-relaxed"></p>
+            </section>
+            <div id="scoredResults" class="space-y-8">
             <!-- 1. TOP VERDICT BANNER -->
             <div id="verdictBanner" class="rounded-2xl p-6 sm:p-8 glass-panel border-2 transition-all duration-300 bg-white">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -517,6 +523,7 @@
                 </div>
             </div>
 
+            </div>
             <!-- 4. ACTION BUTTONS -->
             <div class="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
                 <a id="downloadReportBtn" href="#" target="_blank" class="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-semibold text-xs flex items-center justify-center space-x-2 transition shadow-sm">
@@ -766,7 +773,7 @@
             loadingSection.scrollIntoView({ behavior: 'smooth' });
 
             // Initialize Step 1
-            updatePipelineStepper(1, 15, 'Step 1: Decoding video & sampling 16 uniform frames via Decord...', 'Extracting 16 temporal keyframes across entire duration');
+            updatePipelineStepper(1, 15, 'Reading video…', 'Sampling 16 frames across the video');
 
             let stepProgress = 15;
             const iv = setInterval(() => {
@@ -774,9 +781,9 @@
                 if (stepProgress > 95) stepProgress = 95;
 
                 if (stepProgress < 30) {
-                    updatePipelineStepper(1, stepProgress, 'Step 1: Uniform temporal frame sampling via Decord...', 'Extracting 16 frames spaced across entire timeline');
+                    updatePipelineStepper(1, stepProgress, 'Reading video…', 'Sampling 16 frames across the video');
                 } else if (stepProgress < 55) {
-                    updatePipelineStepper(2, stepProgress, 'Step 2: MediaPipe face detection & 20% margin expansion...', 'Tracking facial landmarks and preserving boundary seams');
+                    updatePipelineStepper(2, stepProgress, 'Checking face visibility…', 'Looking for faces large enough to analyze');
                 } else if (stepProgress < 75) {
                     updatePipelineStepper(3, stepProgress, 'Step 3: Bilinear resizing to 224x224 & ImageNet normalization...', 'Preparing PyTorch tensors [16, 3, 224, 224] for ViT-Base');
                 } else if (stepProgress < 90) {
@@ -793,7 +800,6 @@
             try {
                 const res = await fetch('/api/predict', { method: 'POST', body: fd });
                 clearInterval(iv);
-                updatePipelineStepper(5, 100, 'Preprocessing and Forensic Analysis Complete!', 'All multimodal tensors calibrated and classified successfully');
                 if (!res.ok) { const err = await res.json(); throw new Error(err.detail || 'Prediction failed'); }
                 const data = await res.json();
                 setTimeout(() => {
@@ -810,6 +816,18 @@
         });
 
         function renderResults(data) {
+            const skipped = data.fake_probability === null;
+            document.getElementById('scoredResults').classList.toggle('hidden', skipped);
+            document.getElementById('insufficientFaces').classList.toggle('hidden', !skipped);
+            downloadReportBtn.href = data.report_download_url;
+            resultsSection.classList.remove('hidden');
+            if (skipped) {
+                currentResultData = null;
+                inspectionVideo.pause();
+                document.getElementById('faceWarning').textContent = data.warnings.join(' ');
+                resultsSection.scrollIntoView({ behavior: 'smooth' });
+                return;
+            }
             currentResultData = data;
             const isFake = data.is_fake;
 
@@ -922,9 +940,6 @@
             } else {
                 audioCard.classList.add('hidden');
             }
-
-            downloadReportBtn.href = data.report_download_url;
-            resultsSection.classList.remove('hidden');
 
             // Initialize Live Video Playback Forensics
             setupPlaybackInspector(data);
@@ -1196,12 +1211,17 @@
 
             // Update Face Marker Overlay Bounding Box
             if (faceMarkerOverlay) {
-                if (box && box.width > 0) {
+                if (box && box.width > 0 && inspectionVideo.videoWidth && inspectionVideo.videoHeight) {
+                    // The video uses object-contain. Exclude the bars around portrait footage.
+                    const scale = Math.min(inspectionVideo.clientWidth / inspectionVideo.videoWidth,
+                                           inspectionVideo.clientHeight / inspectionVideo.videoHeight);
+                    const w = inspectionVideo.videoWidth * scale;
+                    const h = inspectionVideo.videoHeight * scale;
                     faceMarkerOverlay.classList.remove('hidden');
-                    faceMarkerOverlay.style.left = `${box.left}%`;
-                    faceMarkerOverlay.style.top = `${box.top}%`;
-                    faceMarkerOverlay.style.width = `${box.width}%`;
-                    faceMarkerOverlay.style.height = `${box.height}%`;
+                    faceMarkerOverlay.style.left = `${(inspectionVideo.clientWidth - w) / 2 + w * box.left / 100}px`;
+                    faceMarkerOverlay.style.top = `${(inspectionVideo.clientHeight - h) / 2 + h * box.top / 100}px`;
+                    faceMarkerOverlay.style.width = `${w * box.width / 100}px`;
+                    faceMarkerOverlay.style.height = `${h * box.height / 100}px`;
 
                     if (uncertain) {
                         faceMarkerOverlay.className = 'absolute pointer-events-none transition-all duration-150 border-2 rounded-lg flex flex-col justify-between border-amber-500 bg-amber-500/10 shadow-sm';
@@ -1254,6 +1274,7 @@
             inspectionVideo.addEventListener('timeupdate', updateLivePlaybackHUD);
             inspectionVideo.addEventListener('seeked', updateLivePlaybackHUD);
             inspectionVideo.addEventListener('loadedmetadata', updateLivePlaybackHUD);
+            new ResizeObserver(updateLivePlaybackHUD).observe(inspectionVideo);
             inspectionVideo.addEventListener('play', () => {
                 if (playPauseIcon) playPauseIcon.textContent = '⏸';
                 if (playPauseText) playPauseText.textContent = 'Pause';

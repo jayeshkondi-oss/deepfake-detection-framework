@@ -170,6 +170,7 @@ def predict_video(
         with _predict_lock:
             report = predictor.predict(
                 video_path=saved_video_path,
+                require_usable_faces=True,
                 compute_explanations=True,
                 save_visualizations_dir=vis_dir,
                 threshold=float(threshold),
@@ -178,6 +179,25 @@ def predict_video(
         # Generate HTML report
         html_report_path = vis_dir / "report.html"
         report.generate_html_report(str(html_report_path))
+
+        result = {
+            "request_id": req_id,
+            "filename": video.filename,
+            "prediction": "INCONCLUSIVE" if report.uncertain else report.prediction,
+            "is_fake": None if report.uncertain else report.prediction == "FAKE",
+            "uncertain": bool(report.uncertain),
+            "warnings": report.warnings or [],
+            "fake_probability": report.fake_probability,
+            "threshold": float(threshold),
+            "threshold_pct": round(float(threshold) * 100, 1),
+            "report_download_url": f"/api/report/{req_id}",
+        }
+        if report.fake_probability is None:
+            return JSONResponse(content={
+                **result,
+                "real_probability": None, "fake_pct": None, "real_pct": None,
+                "temporal_dynamics": {"face_boxes": report.face_boxes},
+            })
 
         # Automatically update preprocessing artifacts for live analysis & faculty demonstration
         try:
@@ -209,18 +229,10 @@ def predict_video(
 
 
         response_data = {
-            "request_id": req_id,
-            "filename": video.filename,
-            "prediction": report.prediction,
-            "fake_probability": report.fake_probability,
+            **result,
             "real_probability": 1.0 - report.fake_probability,
             "fake_pct": round(report.fake_probability * 100, 2),
             "real_pct": round((1.0 - report.fake_probability) * 100, 2),
-            "threshold": float(threshold),
-            "threshold_pct": round(float(threshold) * 100, 1),
-            "is_fake": report.prediction == "FAKE",
-            "uncertain": bool(report.uncertain),
-            "warnings": report.warnings or [],
             "suspicious_segments": report.suspicious_segments or [],
             "raw_model_probability": report.raw_model_probability,
             "verdict_comparison": (
@@ -270,7 +282,6 @@ def predict_video(
                 if report.suspicious_segments
                 else "No sampled frame scored above the threshold."
             ),
-            "report_download_url": f"/api/report/{req_id}"
         }
 
         return JSONResponse(content=response_data)

@@ -27,6 +27,34 @@ from typing import Dict, List, Optional, Sequence
 import cv2
 import numpy as np
 
+# ponytail: use the existing small-crop warning as a conservative quality
+# check. Calibrate the minimum on labeled phone footage before relaxing it.
+MIN_FACE_CROP_SIDE = 96
+MIN_FACE_FOUND_RATIO = 0.5
+
+
+def face_coverage_warning(boxes: Sequence[dict | None]) -> str | None:
+    """Count only observed face crops at their original resolution."""
+    total = len(boxes)
+    detected = sum(box is not None for box in boxes)
+    usable = sum(box["usable"] for box in boxes if box is not None)
+    required = max(1, math.ceil(total * MIN_FACE_FOUND_RATIO))
+    if usable >= required:
+        return None
+    if detected == 0:
+        detail = f"No face was detected in the {total} sampled frames."
+    elif detected == usable:
+        detail = f"A face was visible in only {usable} of {total} sampled frames."
+    else:
+        detail = (
+            f"A face was detected in {detected} of {total} sampled frames. "
+            f"Only {usable} met the minimum crop size of {MIN_FACE_CROP_SIDE} pixels per side."
+        )
+    return (
+        f"{detail} This check needs at least {required} usable frames. "
+        "Try a closer clip with one face clearly visible and well lit."
+    )
+
 
 # --------------------------------------------------------------------------
 # Probability calibration and the decision itself
@@ -49,7 +77,8 @@ def decide(
     threshold: float = 0.5,
     uncertain_margin: float = 0.15,
     face_found_ratio: float = 1.0,
-    min_face_found_ratio: float = 0.5,
+    min_face_found_ratio: float = MIN_FACE_FOUND_RATIO,
+    face_warning: str | None = None,
 ) -> Dict:
     """
     Turn a probability into a verdict.
@@ -69,7 +98,10 @@ def decide(
             "Treat it as inconclusive."
         )
 
-    if face_found_ratio < min_face_found_ratio:
+    if face_warning:
+        uncertain = True
+        warnings.append(face_warning)
+    elif face_found_ratio < min_face_found_ratio:
         uncertain = True
         warnings.append(
             f"A face was found in only {face_found_ratio:.0%} of the sampled "
@@ -135,7 +167,7 @@ def quality_warnings(
         for c in face_crops
         if c is not None and getattr(c, "size", 0) > 0
     ]
-    if sizes and float(np.median(sizes)) < 96:
+    if sizes and float(np.median(sizes)) < MIN_FACE_CROP_SIDE:
         warnings.append(
             "The face is small in the frame (under ~96 px). Detection accuracy "
             "drops a lot on small or low-resolution faces."
